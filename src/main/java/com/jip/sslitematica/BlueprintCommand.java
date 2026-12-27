@@ -6,13 +6,11 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
-import com.mojang.brigadier.suggestion.Suggestions;
-import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -26,23 +24,16 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Rotation;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
 
 /** The commands players use. Every player has at most one blueprint, and only they see it. */
 public final class BlueprintCommand {
     private static final String NAME = "blueprint";
-    private static final String EXTENSION = ".litematic";
-    private static final Path FOLDER = FabricLoader.getInstance().getConfigDir().resolve("sslitematica/schematics");
     /** Ticks between comparing the world with the blueprint: 10 is twice a second. */
     private static final int UPDATE_INTERVAL = 10;
 
@@ -67,9 +58,10 @@ public final class BlueprintCommand {
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> dispatcher.register(
                 Commands.literal(NAME)
                         .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                        .executes(BlueprintCommand::openMenu)
                         .then(Commands.literal("load")
                                 .then(Commands.argument("file", StringArgumentType.greedyString())
-                                        .suggests((context, builder) -> suggestFiles(builder))
+                                        .suggests((context, builder) -> SharedSuggestionProvider.suggest(BlueprintLibrary.files(), builder))
                                         .executes(BlueprintCommand::load)))
                         .then(Commands.literal("place").executes(BlueprintCommand::place))
                         .then(Commands.literal("stick").executes(BlueprintCommand::giveStick))
@@ -88,11 +80,17 @@ public final class BlueprintCommand {
                         .then(Commands.literal("clear").executes(BlueprintCommand::clear))));
 
         PlacementStick.register();
-        ServerLifecycleEvents.SERVER_STARTING.register(server -> createFolder());
+        ServerLifecycleEvents.SERVER_STARTING.register(server -> {
+            BlueprintLibrary.createFolder();
+            UploadServer.start(server);
+        });
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> UploadServer.stop());
         ServerTickEvents.END_SERVER_TICK.register(BlueprintCommand::updateAll);
         ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
             remove(listener.player);
             PlacementStick.forget(listener.player);
+            BlueprintMenu.forget(listener.player);
+            UploadServer.forget(listener.player);
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             BLUEPRINTS.clear();
@@ -110,33 +108,47 @@ public final class BlueprintCommand {
         return Commands.literal("move").then(blocks);
     }
 
-    private static int load(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
-        UUID playerId = context.getSource().getPlayerOrException().getUUID();
-        MinecraftServer server = context.getSource().getServer();
-        String file = StringArgumentType.getString(context, "file");
-        // Big files take a while to read, so do that beside the game and come back when it's done.
-        Util.ioPool().execute(() -> {
-            try {
-                Schematic schematic = LitematicReader.read(FOLDER, file);
-                server.execute(() -> finishLoading(context, playerId, schematic));
-            } catch (IOException e) {
-                server.execute(() -> context.getSource().sendFailure(Component.literal(e.getMessage())));
-            } catch (RuntimeException e) {
-                SSLitematica.LOGGER.error("Could not load {}", file, e);
-                server.execute(() -> context.getSource().sendFailure(
-                        Component.literal("Something went wrong while loading this file. See the server log.")));
-            }
-        });
+    private static int openMenu(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        BlueprintMenu.open(context.getSource().getPlayerOrException());
         return 1;
     }
 
-    private static void finishLoading(CommandContext<CommandSourceStack> context, UUID playerId, Schematic schematic) {
-        ServerPlayer player = context.getSource().getServer().getPlayerList().getPlayer(playerId);
+    private static int load(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        load(context.getSource().getPlayerOrException(), StringArgumentType.getString(context, "file"));
+        return 1;
+    }
+
+    static void load(ServerPlayer player, String file) {
+        UUID playerId = player.getUUID();
+        MinecraftServer server = player.level().getServer();
+        // Big files take a while to read, so do that beside the game and come back when it's done.
+        Util.ioPool().execute(() -> {
+            try {
+                Schematic schematic = LitematicReader.read(BlueprintLibrary.FOLDER, file);
+                server.execute(() -> finishLoading(server, playerId, schematic));
+            } catch (IOException e) {
+                server.execute(() -> tell(server, playerId, Component.literal(e.getMessage()).withStyle(ChatFormatting.RED)));
+            } catch (RuntimeException e) {
+                SSLitematica.LOGGER.error("Could not load {}", file, e);
+                server.execute(() -> tell(server, playerId, Component.literal(
+                        "Something went wrong while loading this file. See the server log.").withStyle(ChatFormatting.RED)));
+            }
+        });
+    }
+
+    private static void finishLoading(MinecraftServer server, UUID playerId, Schematic schematic) {
+        ServerPlayer player = server.getPlayerList().getPlayer(playerId);
         if (player == null) return; // Left while the file was loading.
         remove(player);
-        BLUEPRINTS.put(playerId, new Blueprint(schematic, OUTLINES.contains(playerId)));
-        reply(context, "Loaded " + schematic.name() + " (" + schematic.size().toShortString() + ", "
-                + schematic.blocks().size() + " blocks). Use /" + NAME + " stick to place it by looking, or /" + NAME + " place to put it where you stand");
+        BLUEPRINTS.put(playerId, new Blueprint(schematic, wantsOutline(player)));
+        tell(server, playerId, Component.literal("Loaded " + schematic.name() + " (" + schematic.size().toShortString() + ", "
+                + schematic.blocks().size() + " blocks). Use /" + NAME + " stick to place it by looking, or /" + NAME
+                + " place to put it where you stand"));
+    }
+
+    private static void tell(MinecraftServer server, UUID playerId, Component message) {
+        ServerPlayer player = server.getPlayerList().getPlayer(playerId);
+        if (player != null) player.sendSystemMessage(message);
     }
 
     /** Puts the lowest corner where the player stands. Placing again moves it, but keeps the rotation and layer. */
@@ -181,6 +193,10 @@ public final class BlueprintCommand {
         boolean on = toggleOutline(context.getSource().getPlayerOrException());
         reply(context, "Outline around the whole build: " + (on ? "on" : "off"));
         return 1;
+    }
+
+    static boolean wantsOutline(ServerPlayer player) {
+        return OUTLINES.contains(player.getUUID());
     }
 
     /** Returns whether the outline is on now. The choice also counts for blueprints they load later. */
@@ -240,27 +256,6 @@ public final class BlueprintCommand {
     private static void remove(ServerPlayer player) {
         Blueprint blueprint = BLUEPRINTS.remove(player.getUUID());
         if (blueprint != null) blueprint.hide();
-    }
-
-    private static void createFolder() {
-        try {
-            Files.createDirectories(FOLDER);
-        } catch (IOException e) {
-            SSLitematica.LOGGER.warn("Could not create {}", FOLDER, e);
-        }
-    }
-
-    private static CompletableFuture<Suggestions> suggestFiles(SuggestionsBuilder builder) {
-        List<String> names = List.of();
-        try (Stream<Path> files = Files.list(FOLDER)) {
-            names = files.map(file -> file.getFileName().toString())
-                    .filter(name -> name.endsWith(EXTENSION))
-                    .sorted()
-                    .toList();
-        } catch (IOException e) {
-            // No folder means no suggestions.
-        }
-        return SharedSuggestionProvider.suggest(names, builder);
     }
 
     private static void replyWithPlacement(CommandContext<CommandSourceStack> context, Placement placement) {

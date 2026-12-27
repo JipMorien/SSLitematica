@@ -19,6 +19,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -34,8 +35,9 @@ import java.util.TreeSet;
  * Files come from players, so every problem ends in an {@link IOException} with a message they can read.
  */
 public final class LitematicReader {
-    private static final String EXTENSION = ".litematic";
-    private static final long MAX_FILE_BYTES = 16L * 1024 * 1024;
+    static final String EXTENSION = ".litematic";
+    static final int MAX_FILE_BYTES = 16 * 1024 * 1024;
+    static final String TOO_BIG = "That file is too big, the limit is " + MAX_FILE_BYTES / 1024 / 1024 + " MB";
     private static final int MAX_SIDE = 4096;
     private static final int MAX_BLOCKS = 1_000_000;
 
@@ -46,21 +48,28 @@ public final class LitematicReader {
     public static Schematic read(Path folder, String fileName) throws IOException {
         Path file = findFile(folder, fileName);
         if (Files.size(file) > MAX_FILE_BYTES) {
-            throw new IOException("That file is too big, the limit is " + MAX_FILE_BYTES / 1024 / 1024 + " MB");
+            throw new IOException(TOO_BIG);
         }
 
         String shortName = file.getFileName().toString();
         shortName = shortName.substring(0, shortName.length() - EXTENSION.length());
 
+        try (InputStream content = Files.newInputStream(file)) {
+            return read(content, shortName);
+        }
+    }
+
+    /** Reads a file that isn't on disk yet. The name is only used if the build has none itself. */
+    static Schematic read(InputStream content, String fallbackName) throws IOException {
         CompoundTag root;
         try {
-            root = NbtIo.readCompressed(file, NbtAccounter.create(NbtAccounter.UNCOMPRESSED_NBT_QUOTA));
+            root = NbtIo.readCompressed(content, NbtAccounter.create(NbtAccounter.UNCOMPRESSED_NBT_QUOTA));
         } catch (IOException | RuntimeException e) {
             throw new IOException("That file is broken, too big or not a litematic", e);
         }
 
         try {
-            return parse(root, shortName);
+            return parse(root, fallbackName);
         } catch (RuntimeException e) {
             throw new IOException("That litematic is broken", e);
         }

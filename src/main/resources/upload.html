@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upload blueprints</title>
+<style>
+  :root { color-scheme: light dark; --line: #8886; --accent: light-dark(#2f7d4f, #6cc48e); --error: light-dark(#b8322c, #ff8078); }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 12vh auto 2rem; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; margin: 0 0 1rem; }
+  label { display: block; padding: 2.5rem 1rem; border: 2px dashed var(--line); border-radius: 8px; text-align: center; cursor: pointer; }
+  label.over, label:hover, label:focus-within { border-color: var(--accent); }
+  strong { color: var(--accent); }
+  input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  ul { list-style: none; padding: 0; }
+  li { padding: .6rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  li span { display: block; opacity: .75; }
+  li.failed span { color: var(--error); opacity: 1; }
+</style>
+</head>
+<body>
+<h1>Upload blueprints</h1>
+<label id="drop"><strong>Choose .litematic files</strong> or drop them here<input id="files" type="file" accept=".litematic" multiple></label>
+<ul id="list" aria-live="polite"></ul>
+<script>
+  const drop = document.getElementById('drop'), input = document.getElementById('files'), list = document.getElementById('list');
+  let queue = Promise.resolve();
+
+  function add(files) {
+    for (const file of files) {
+      const row = document.createElement('li'), result = document.createElement('span');
+      row.append(file.name, result);
+      result.textContent = 'Uploading...';
+      list.prepend(row);
+      // One after the other, so big files don't get in each other's way.
+      queue = queue.then(() => upload(file, row, result));
+    }
+  }
+
+  async function upload(file, row, result) {
+    try {
+      if (file.size > 16 * 1024 * 1024) throw new Error('That file is too big, the limit is 16 MB');
+      const answer = await fetch(location.pathname + '?name=' + encodeURIComponent(file.name), { method: 'POST', body: file });
+      result.textContent = await answer.text();
+      if (answer.ok) result.textContent += '. You can go back to the game.';
+      row.classList.toggle('failed', !answer.ok);
+    } catch (error) {
+      result.textContent = error instanceof TypeError ? 'The server could not be reached' : error.message;
+      row.classList.add('failed');
+    }
+  }
+
+  input.addEventListener('change', () => { add([...input.files]); input.value = ''; });
+  for (const type of ['dragover', 'dragleave', 'drop']) {
+    document.addEventListener(type, event => { event.preventDefault(); drop.classList.toggle('over', type === 'dragover'); });
+  }
+  document.addEventListener('drop', event => add([...event.dataTransfer.files]));
+</script>
+</body>
+</html>
