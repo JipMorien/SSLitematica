@@ -13,22 +13,12 @@
 	},
 	"license": "CC0-1.0",
 	"icon": "assets/sslitematica/icon.png",
-	"environment": "*",
+	"environment": "server",
 	"entrypoints": {
 		"main": [
 			"com.jip.sslitematica.SSLitematica"
-		],
-		"client": [
-			"com.jip.sslitematica.client.SSLitematicaClient"
 		]
 	},
-	"mixins": [
-		"sslitematica.mixins.json",
-		{
-			"config": "sslitematica.client.mixins.json",
-			"environment": "client"
-		}
-	],
 	"depends": {
 		"fabricloader": ">=0.20.1",
 		"minecraft": "~26.3",
