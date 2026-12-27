@@ -17,20 +17,36 @@ import java.util.HashMap;
 import java.util.Map;
 
 /** A loaded build. Positions are relative to its lowest corner; air is left out. */
-public record Schematic(String name, Vec3i size, Map<BlockPos, BlockState> blocks) {
+public final class Schematic {
+    private final String name;
+    private final Vec3i size;
+    private final Map<BlockPos, BlockState> blocks;
+    /** The same blocks, but sorted by height, so going to another layer is quick in a big build too. */
+    private final Map<Integer, Map<BlockPos, BlockState>> layers = new HashMap<>();
 
-    public Schematic {
+    public Schematic(String name, Vec3i size, Map<BlockPos, BlockState> blocks) {
+        this.name = name;
+        this.size = size;
         // Not Map.copyOf: that takes minutes for a big build, because many block positions share a hash code.
-        blocks = Collections.unmodifiableMap(new HashMap<>(blocks));
+        this.blocks = Collections.unmodifiableMap(new HashMap<>(blocks));
+        blocks.forEach((pos, state) -> layers.computeIfAbsent(pos.getY(), y -> new HashMap<>()).put(pos, state));
+    }
+
+    public String name() {
+        return name;
+    }
+
+    public Vec3i size() {
+        return size;
+    }
+
+    public Map<BlockPos, BlockState> blocks() {
+        return blocks;
     }
 
     /** All blocks at one height, where 0 is the bottom layer. */
     public Map<BlockPos, BlockState> layer(int y) {
-        Map<BlockPos, BlockState> result = new HashMap<>();
-        blocks.forEach((pos, state) -> {
-            if (pos.getY() == y) result.put(pos, state);
-        });
-        return result;
+        return Collections.unmodifiableMap(layers.getOrDefault(y, Map.of()));
     }
 
     /** How many of each item you need. */

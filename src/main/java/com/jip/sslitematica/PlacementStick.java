@@ -30,8 +30,10 @@ import java.util.UUID;
 public final class PlacementStick {
     /** Marks our stick, so normal sticks keep working as usual. */
     private static final CompoundTag MARK = new CompoundTag();
-    /** One click on a block arrives twice, and holding the button repeats every 4 ticks. Clicks this close count as one. */
+    /** Holding the button repeats every 4 ticks. Clicks this close count as one, so a long press doesn't undo itself. */
     private static final int CLICK_GAP = 5;
+    /** Shorter, so you can click through the layers quickly. One click on a block can arrive twice, but at the same time. */
+    private static final int LAYER_CLICK_GAP = 2;
 
     private static final Map<UUID, Integer> LAST_CLICK = new HashMap<>();
 
@@ -77,22 +79,28 @@ public final class PlacementStick {
         if (hand != InteractionHand.MAIN_HAND || !isHeldBy(player) || !(player instanceof ServerPlayer serverPlayer)) {
             return InteractionResult.PASS;
         }
-        if (isNewClick(serverPlayer)) click(serverPlayer);
+        int gap = changesLayer(serverPlayer) ? LAYER_CLICK_GAP : CLICK_GAP;
+        if (isNewClick(serverPlayer, gap)) click(serverPlayer);
         // Never PASS, or the click would also open the chest or door behind the ghosts.
         return InteractionResult.CONSUME;
     }
 
     /** Every left-click, also in the air. */
     public static void leftClick(ServerPlayer player) {
-        if (!isHeldBy(player) || !isNewClick(player) || !player.isShiftKeyDown()) return;
-        Blueprint blueprint = BlueprintCommand.get(player);
-        if (blueprint != null && blueprint.placement() != null && !blueprint.isCarried()) changeLayer(player, blueprint, -1);
+        // Counts every click, because holding the button on a block sends one each tick.
+        if (!isHeldBy(player) || !isNewClick(player, LAYER_CLICK_GAP) || !changesLayer(player)) return;
+        changeLayer(player, BlueprintCommand.get(player), -1);
     }
 
-    private static boolean isNewClick(ServerPlayer player) {
+    private static boolean changesLayer(ServerPlayer player) {
+        Blueprint blueprint = BlueprintCommand.get(player);
+        return player.isShiftKeyDown() && blueprint != null && blueprint.placement() != null && !blueprint.isCarried();
+    }
+
+    private static boolean isNewClick(ServerPlayer player, int gap) {
         int now = player.level().getServer().getTickCount();
         Integer last = LAST_CLICK.put(player.getUUID(), now);
-        return last == null || now - last >= CLICK_GAP;
+        return last == null || now - last >= gap;
     }
 
     private static void changeLayer(ServerPlayer player, Blueprint blueprint, int change) {
@@ -106,7 +114,7 @@ public final class PlacementStick {
             player.sendOverlayMessage(Component.literal("Load a blueprint first"));
         } else if (blueprint.placement() == null) {
             player.sendOverlayMessage(Component.literal("Look at a block to place the blueprint"));
-        } else if (player.isShiftKeyDown() && !blueprint.isCarried()) {
+        } else if (changesLayer(player)) {
             changeLayer(player, blueprint, 1);
         } else if (player.isShiftKeyDown()) {
             blueprint.change(player, placement -> placement.rotate(Rotation.CLOCKWISE_90));
