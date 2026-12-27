@@ -17,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -143,6 +144,39 @@ class LitematicReaderTest {
         assertEquals(Map.of(
                 new BlockPos(0, 0, 0), Blocks.STONE.defaultBlockState(),
                 new BlockPos(5, 0, 0), Blocks.DIRT.defaultBlockState()), result.blocks());
+    }
+
+    @Test
+    void readsBlockThatCrossesTwoLongs() throws IOException {
+        // 18 palette entries need 5 bits, so block 12 uses bits 60-64. Its value 17 (10001) is split into 0001 and 1.
+        CompoundTag[] palette = new CompoundTag[18];
+        Arrays.fill(palette, block("minecraft:stone"));
+        palette[0] = block("minecraft:air");
+        palette[17] = block("minecraft:diamond_block");
+        CompoundTag region = region(0, 0, 0, 13, 1, 1, 0, palette);
+        region.putLongArray("BlockStates", new long[]{0b0001L << 60, 1L});
+        write("a.litematic", V1_20_1, region);
+
+        assertEquals(Map.of(new BlockPos(12, 0, 0), Blocks.DIAMOND_BLOCK.defaultBlockState()),
+                LitematicReader.read(folder, "a.litematic").blocks());
+    }
+
+    @Test
+    void placesRegionThatIsNegativeOnEveryAxis() throws IOException {
+        // Covers 9..10, 18..20, 27..30. The first entry is its lowest corner, the last (23) its highest.
+        // The second region shows where the first one ended up.
+        write("a.litematic", V1_20_1,
+                region(10, 20, 30, -2, -3, -4, 1L | 2L << 46,
+                        block("minecraft:air"), block("minecraft:stone"), block("minecraft:dirt")),
+                region(11, 20, 30, 1, 1, 1, 0, block("minecraft:glass")));
+
+        Schematic result = LitematicReader.read(folder, "a.litematic");
+
+        assertEquals(new Vec3i(3, 3, 4), result.size());
+        assertEquals(Map.of(
+                new BlockPos(0, 0, 0), Blocks.STONE.defaultBlockState(),
+                new BlockPos(1, 2, 3), Blocks.DIRT.defaultBlockState(),
+                new BlockPos(2, 2, 3), Blocks.GLASS.defaultBlockState()), result.blocks());
     }
 
     @Test
