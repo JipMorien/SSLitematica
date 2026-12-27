@@ -41,7 +41,7 @@ public final class BlueprintCommand {
     private static final String NAME = "blueprint";
     private static final String EXTENSION = ".litematic";
     private static final Path FOLDER = FabricLoader.getInstance().getConfigDir().resolve("sslitematica/schematics");
-    /** Ticks between updates: 10 is twice a second. */
+    /** Ticks between comparing the world with the blueprint: 10 is twice a second. */
     private static final int UPDATE_INTERVAL = 10;
 
     private static final SimpleCommandExceptionType NOTHING_LOADED = new SimpleCommandExceptionType(
@@ -51,18 +51,12 @@ public final class BlueprintCommand {
 
     private static final Map<UUID, Blueprint> BLUEPRINTS = new HashMap<>();
 
-    /** A loaded schematic. The placement and renderer are null until the player places it. */
-    private static final class Blueprint {
-        private final Schematic schematic;
-        private Placement placement;
-        private GhostRenderer renderer;
-
-        private Blueprint(Schematic schematic) {
-            this.schematic = schematic;
-        }
+    private BlueprintCommand() {
     }
 
-    private BlueprintCommand() {
+    /** The player's blueprint, or null if they haven't loaded one. */
+    static Blueprint get(ServerPlayer player) {
+        return BLUEPRINTS.get(player.getUUID());
     }
 
     public static void register() {
@@ -74,6 +68,7 @@ public final class BlueprintCommand {
                                         .suggests((context, builder) -> suggestFiles(builder))
                                         .executes(BlueprintCommand::load)))
                         .then(Commands.literal("place").executes(BlueprintCommand::place))
+                        .then(Commands.literal("stick").executes(BlueprintCommand::giveStick))
                         .then(moveCommand())
                         .then(Commands.literal("rotate")
                                 .executes(context -> change(context,
@@ -85,9 +80,13 @@ public final class BlueprintCommand {
                         .then(Commands.literal("materials").executes(BlueprintCommand::materials))
                         .then(Commands.literal("clear").executes(BlueprintCommand::clear))));
 
+        PlacementStick.register();
         ServerLifecycleEvents.SERVER_STARTING.register(server -> createFolder());
         ServerTickEvents.END_SERVER_TICK.register(BlueprintCommand::updateAll);
-        ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> remove(listener.player));
+        ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
+            remove(listener.player);
+            PlacementStick.forget(listener.player);
+        });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> BLUEPRINTS.clear());
     }
 
@@ -127,45 +126,49 @@ public final class BlueprintCommand {
         remove(player);
         BLUEPRINTS.put(playerId, new Blueprint(schematic));
         reply(context, "Loaded " + schematic.name() + " (" + schematic.size().toShortString() + ", "
-                + schematic.blocks().size() + " blocks). Stand where you want it and use /" + NAME + " place");
+                + schematic.blocks().size() + " blocks). Use /" + NAME + " stick to place it by looking, or /" + NAME + " place to put it where you stand");
     }
 
     /** Puts the lowest corner where the player stands. Placing again moves it, but keeps the rotation and layer. */
     private static int place(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
         ServerPlayer player = context.getSource().getPlayerOrException();
         Blueprint blueprint = loaded(player);
-        if (blueprint.placement == null) {
-            blueprint.placement = new Placement(blueprint.schematic, player.blockPosition());
-        } else {
-            blueprint.renderer.hide();
-            blueprint.placement.moveTo(player.blockPosition());
+        blueprint.placeAt(player, player.blockPosition());
+        replyWithPlacement(context, blueprint.placement());
+        return 1;
+    }
+
+    private static int giveStick(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        if (!player.getInventory().add(PlacementStick.create())) {
+            context.getSource().sendFailure(Component.literal("Your inventory is full"));
+            return 0;
         }
-        // A new renderer, because the player may be in another dimension than last time.
-        blueprint.renderer = new GhostRenderer(blueprint.placement, player.level());
-        blueprint.renderer.update(player);
-        replyWithPlacement(context, blueprint.placement);
+        reply(context, "Hold the stick and look where you want the build. Right-click to put it down or pick it up");
         return 1;
     }
 
     private static int move(CommandContext<CommandSourceStack> context, Direction direction) throws CommandSyntaxException {
         int blocks = IntegerArgumentType.getInteger(context, "blocks");
-        return change(context, placement -> placement.moveTo(placement.origin().relative(direction, blocks)));
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        Blueprint blueprint = placed(player);
+        // Also puts it down, or the stick would move it straight back.
+        blueprint.placeAt(player, blueprint.placement().origin().relative(direction, blocks));
+        replyWithPlacement(context, blueprint.placement());
+        return 1;
     }
 
     private static int change(CommandContext<CommandSourceStack> context, Consumer<Placement> change)
             throws CommandSyntaxException {
         ServerPlayer player = context.getSource().getPlayerOrException();
-        Blueprint blueprint = loaded(player);
-        if (blueprint.placement == null) throw NOT_PLACED.create();
-        change.accept(blueprint.placement);
-        blueprint.renderer.refresh();
-        blueprint.renderer.update(player);
-        replyWithPlacement(context, blueprint.placement);
+        Blueprint blueprint = placed(player);
+        blueprint.change(player, change);
+        replyWithPlacement(context, blueprint.placement());
         return 1;
     }
 
     private static int materials(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
-        Schematic schematic = loaded(context.getSource().getPlayerOrException()).schematic;
+        Schematic schematic = loaded(context.getSource().getPlayerOrException()).schematic();
         MutableComponent message = Component.literal("Materials for " + schematic.name() + ":");
         schematic.materials().entrySet().stream()
                 .sorted(Map.Entry.<Item, Integer>comparingByValue().reversed())
@@ -189,17 +192,23 @@ public final class BlueprintCommand {
         return blueprint;
     }
 
+    private static Blueprint placed(ServerPlayer player) throws CommandSyntaxException {
+        Blueprint blueprint = loaded(player);
+        if (blueprint.placement() == null) throw NOT_PLACED.create();
+        return blueprint;
+    }
+
     private static void updateAll(MinecraftServer server) {
-        if (server.getTickCount() % UPDATE_INTERVAL != 0) return;
+        boolean compare = server.getTickCount() % UPDATE_INTERVAL == 0;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             Blueprint blueprint = BLUEPRINTS.get(player.getUUID());
-            if (blueprint != null && blueprint.renderer != null) blueprint.renderer.update(player);
+            if (blueprint != null) blueprint.tick(player, PlacementStick.isHeldBy(player), compare);
         }
     }
 
     private static void remove(ServerPlayer player) {
         Blueprint blueprint = BLUEPRINTS.remove(player.getUUID());
-        if (blueprint != null && blueprint.renderer != null) blueprint.renderer.hide();
+        if (blueprint != null) blueprint.hide();
     }
 
     private static void createFolder() {
