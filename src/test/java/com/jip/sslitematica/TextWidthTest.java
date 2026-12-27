@@ -10,14 +10,14 @@ class TextWidthTest {
         assertEquals(6 + 2 + 3 + 6 + 4, TextWidth.of("Wild "));
     }
 
-    /** Whatever the difference is, the padding must fill it to the pixel. */
+    /** A normal space is 4 pixels, and a bold zero-width character is 1. */
     @Test
-    void paddingAlwaysFillsTheColumn() {
+    void blankIsExactToThePixel() {
         for (int width = 0; width <= 200; width++) {
-            String padding = TextWidth.padding(width, 200);
-            int bold = padding.contains("§l") ? padding.length() - padding.indexOf("§l") - 4 : 0;
-            int normal = padding.replace("§l", "").replace("§r", "").length() - bold;
-            assertEquals(200 + 12, width + normal * 4 + bold * 5);
+            String blank = TextWidth.blank(width);
+            long spaces = blank.chars().filter(character -> character == ' ').count();
+            long pixels = blank.chars().filter(character -> character == '\u200c').count();
+            assertEquals(width, spaces * 4 + pixels);
         }
     }
 }

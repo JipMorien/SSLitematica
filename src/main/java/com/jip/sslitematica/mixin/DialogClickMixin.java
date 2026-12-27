@@ -9,15 +9,15 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Tells us which player pressed a button in the material list. Fabric has no event for this. */
+/** Tells us which player clicked something in the material list. Fabric has no event for this. */
 @Mixin(ServerCommonPacketListenerImpl.class)
-abstract class DialogAnswerMixin {
+abstract class DialogClickMixin {
     // This spot is after the game has moved the packet to the server thread, so it's safe to change things.
     @Inject(method = "handleCustomClickAction", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/server/MinecraftServer;handleCustomClickAction(Lnet/minecraft/resources/Identifier;Ljava/util/Optional;)V"))
-    private void sslitematica$onAnswer(ServerboundCustomClickActionPacket packet, CallbackInfo info) {
+    private void sslitematica$onClick(ServerboundCustomClickActionPacket packet, CallbackInfo info) {
         if ((Object) this instanceof ServerGamePacketListenerImpl listener) {
-            MaterialList.onAnswer(listener.player, packet.id(), packet.payload());
+            MaterialList.onClick(listener.player, packet.id(), packet.payload());
         }
     }
 }

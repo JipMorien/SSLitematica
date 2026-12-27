@@ -2,13 +2,12 @@ package com.jip.sslitematica;
 
 /**
  * How wide text is in the game's normal font. Dialogs centre every row, so rows only line up if they are
- * equally wide, and spaces are the only way to do that.
+ * equally wide, and the only way to do that is adding invisible characters.
  */
 final class TextWidth {
-    /** Room that is always added, because spaces can't fill 1, 2, 3, 6, 7 or 11 pixels. */
-    private static final int GAP = 12;
     private static final int SPACE = 4;
-    private static final int BOLD_SPACE = 5;
+    /** Has no width of its own, but bold makes every character 1 pixel wider. */
+    private static final String ONE_PIXEL_IF_BOLD = "\u200c";
 
     private TextWidth() {
     }
@@ -17,11 +16,10 @@ final class TextWidth {
         return text.chars().map(TextWidth::of).sum();
     }
 
-    /** Spaces that fill a column up to its widest text, plus a gap. §l makes the last ones bold, so a pixel wider. */
-    static String padding(int width, int widest) {
-        int missing = widest - width + GAP;
-        int bold = missing % SPACE;
-        return " ".repeat((missing - bold * BOLD_SPACE) / SPACE) + (bold == 0 ? "" : "§l" + " ".repeat(bold) + "§r");
+    /** Invisible text of exactly this many pixels. */
+    static String blank(int width) {
+        int rest = width % SPACE;
+        return " ".repeat(width / SPACE) + (rest == 0 ? "" : "§l" + ONE_PIXEL_IF_BOLD.repeat(rest) + "§r");
     }
 
     private static int of(int character) {
