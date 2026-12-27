@@ -4,9 +4,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /** One player's loaded schematic, and where they are putting it. */
@@ -22,6 +25,8 @@ final class Blueprint {
     /** Only there while the build moves along with the player's view. */
     private PlacementPreview preview;
     private boolean carried = true;
+    /** Materials the player marked as collected themselves. */
+    private final Set<Item> crossedOff = new HashSet<>();
 
     Blueprint(Schematic schematic) {
         this.schematic = schematic;
@@ -38,6 +43,10 @@ final class Blueprint {
 
     ServerLevel level() {
         return level;
+    }
+
+    Set<Item> crossedOff() {
+        return crossedOff;
     }
 
     /** Whether the build follows the player's view while they hold the stick. */

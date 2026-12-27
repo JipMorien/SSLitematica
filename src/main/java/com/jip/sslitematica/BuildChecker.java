@@ -36,7 +36,7 @@ public final class BuildChecker {
             BlockStateProperties.BED_PART);
 
     /** Blocks that you add to one at a time. Too few means unfinished, not wrong. */
-    private static final List<IntegerProperty> AMOUNTS = List.of(
+    static final List<IntegerProperty> AMOUNTS = List.of(
             BlockStateProperties.LAYERS,
             BlockStateProperties.CANDLES,
             BlockStateProperties.PICKLES,

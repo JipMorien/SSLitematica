@@ -77,7 +77,9 @@ public final class BlueprintCommand {
                                 .then(Commands.argument("number", IntegerArgumentType.integer(0))
                                         .executes(context -> change(context, placement -> placement.setLayer(
                                                 IntegerArgumentType.getInteger(context, "number"))))))
-                        .then(Commands.literal("materials").executes(BlueprintCommand::materials))
+                        .then(Commands.literal("materials")
+                                .executes(BlueprintCommand::openMaterials)
+                                .then(Commands.literal("chat").executes(BlueprintCommand::listMaterials)))
                         .then(Commands.literal("clear").executes(BlueprintCommand::clear))));
 
         PlacementStick.register();
@@ -167,7 +169,13 @@ public final class BlueprintCommand {
         return 1;
     }
 
-    private static int materials(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+    private static int openMaterials(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        MaterialMenu.open(player, loaded(player));
+        return 1;
+    }
+
+    private static int listMaterials(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
         Schematic schematic = loaded(context.getSource().getPlayerOrException()).schematic();
         MutableComponent message = Component.literal("Materials for " + schematic.name() + ":");
         schematic.materials().entrySet().stream()

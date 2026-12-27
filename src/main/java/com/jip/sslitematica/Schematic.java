@@ -5,8 +5,12 @@ import net.minecraft.core.Vec3i;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.block.state.properties.SlabType;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -31,16 +35,25 @@ public record Schematic(String name, Vec3i size, Map<BlockPos, BlockState> block
     public Map<Item, Integer> materials() {
         Map<Item, Integer> result = new HashMap<>();
         for (BlockState state : blocks.values()) {
-            Item item = state.getBlock().asItem();
-            if (item == Items.AIR || isUpperHalf(state)) continue;
-            result.merge(item, 1, Integer::sum);
+            int count = itemCount(state);
+            if (count > 0) result.merge(state.getBlock().asItem(), count, Integer::sum);
         }
         return result;
     }
 
-    /** Doors and tall plants take two blocks but only one item. */
-    private static boolean isUpperHalf(BlockState state) {
-        return state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
-                && state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER;
+    /** How many items it takes to place this block: 2 for a double slab, 0 for the second half of a door or bed. */
+    static int itemCount(BlockState state) {
+        if (state.getBlock().asItem() == Items.AIR) return 0;
+        if (has(state, BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER)) return 0;
+        if (has(state, BlockStateProperties.BED_PART, BedPart.HEAD)) return 0;
+        if (has(state, BlockStateProperties.SLAB_TYPE, SlabType.DOUBLE)) return 2;
+        for (IntegerProperty amount : BuildChecker.AMOUNTS) {
+            if (state.hasProperty(amount)) return state.getValue(amount);
+        }
+        return 1;
+    }
+
+    private static <T extends Comparable<T>> boolean has(BlockState state, Property<T> property, T value) {
+        return state.hasProperty(property) && state.getValue(property) == value;
     }
 }
