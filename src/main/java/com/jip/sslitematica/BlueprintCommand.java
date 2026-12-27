@@ -171,7 +171,7 @@ public final class BlueprintCommand {
 
     private static int openMaterials(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
         ServerPlayer player = context.getSource().getPlayerOrException();
-        MaterialMenu.open(player, loaded(player));
+        MaterialList.open(player, loaded(player));
         return 1;
     }
 

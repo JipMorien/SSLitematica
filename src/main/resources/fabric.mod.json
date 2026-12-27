@@ -19,6 +19,9 @@
 			"com.jip.sslitematica.SSLitematica"
 		]
 	},
+	"mixins": [
+		"sslitematica.mixins.json"
+	],
 	"depends": {
 		"fabricloader": ">=0.20.1",
 		"minecraft": "~26.3",

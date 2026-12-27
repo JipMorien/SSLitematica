@@ -14,10 +14,12 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class SchematicTest {
     @BeforeAll
@@ -60,5 +62,12 @@ class SchematicTest {
     void blocksWithoutAnItemAreLeftOut() {
         assertEquals(Map.of(Items.STONE, 1), of(
                 Blocks.WATER.defaultBlockState(), Blocks.STONE.defaultBlockState()).materials());
+    }
+
+    @Test
+    void bigBuildLoadsQuickly() {
+        Map<BlockPos, BlockState> blocks = new HashMap<>();
+        for (BlockPos pos : BlockPos.betweenClosed(0, 0, 0, 99, 29, 99)) blocks.put(pos.immutable(), Blocks.STONE.defaultBlockState());
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> new Schematic("big", new Vec3i(100, 30, 100), blocks));
     }
 }

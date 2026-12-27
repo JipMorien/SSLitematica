@@ -12,6 +12,7 @@ import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.block.state.properties.SlabType;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -19,7 +20,8 @@ import java.util.Map;
 public record Schematic(String name, Vec3i size, Map<BlockPos, BlockState> blocks) {
 
     public Schematic {
-        blocks = Map.copyOf(blocks);
+        // Not Map.copyOf: that takes minutes for a big build, because many block positions share a hash code.
+        blocks = Collections.unmodifiableMap(new HashMap<>(blocks));
     }
 
     /** All blocks at one height, where 0 is the bottom layer. */

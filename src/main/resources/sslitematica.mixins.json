@@ -1,0 +1,11 @@
+{
+	"required": true,
+	"package": "com.jip.sslitematica.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"mixins": [
+		"DialogAnswerMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

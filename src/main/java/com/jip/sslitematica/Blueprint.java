@@ -8,8 +8,8 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 
-import java.util.HashSet;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /** One player's loaded schematic, and where they are putting it. */
@@ -25,8 +25,10 @@ final class Blueprint {
     /** Only there while the build moves along with the player's view. */
     private PlacementPreview preview;
     private boolean carried = true;
-    /** Materials the player marked as collected themselves. */
-    private final Set<Item> crossedOff = new HashSet<>();
+    /** Checkboxes in the material list that the player changed themselves. */
+    private final Map<Item, Boolean> checkedByPlayer = new HashMap<>();
+    /** The material list that is being counted or is open. Null if there is none. */
+    private MaterialList materialList;
 
     Blueprint(Schematic schematic) {
         this.schematic = schematic;
@@ -45,8 +47,16 @@ final class Blueprint {
         return level;
     }
 
-    Set<Item> crossedOff() {
-        return crossedOff;
+    Map<Item, Boolean> checkedByPlayer() {
+        return checkedByPlayer;
+    }
+
+    MaterialList materialList() {
+        return materialList;
+    }
+
+    void setMaterialList(MaterialList list) {
+        materialList = list;
     }
 
     /** Whether the build follows the player's view while they hold the stick. */
@@ -88,6 +98,7 @@ final class Blueprint {
             showInWorld(player);
         }
         if (compare && renderer != null) renderer.update(player);
+        if (materialList != null) materialList.tick(player);
     }
 
     void hide() {
