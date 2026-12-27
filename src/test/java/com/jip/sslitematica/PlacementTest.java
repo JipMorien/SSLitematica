@@ -5,6 +5,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.Rotation;
@@ -16,7 +17,10 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -143,5 +147,25 @@ class PlacementTest {
             }
         }
         assertTrue(ladders > 0);
+    }
+
+    @Test
+    void layerAreaCoversWholeLayerOnce() {
+        Placement placement = small();
+        placement.rotate(Rotation.CLOCKWISE_90);
+        placement.setLayer(1);
+        Set<BlockPos> all = new HashSet<>();
+        int count = 0;
+        for (int x = 5; x <= 7; x++) {
+            for (int z = -14; z <= -11; z++) {
+                List<BlockPos> area = placement.layerArea(new ChunkPos(x, z));
+                all.addAll(area);
+                count += area.size();
+            }
+        }
+        assertEquals(15, count);
+        assertEquals(15, all.size());
+        assertTrue(all.contains(ORIGIN.offset(4, 1, 2)));
+        assertTrue(all.containsAll(placement.layerBlocks().keySet()));
     }
 }

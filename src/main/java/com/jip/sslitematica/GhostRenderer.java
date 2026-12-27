@@ -15,24 +15,30 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * Shows the current layer of a placement to one player: a ghost where a block is missing,
- * a red marker around a wrong block, and nothing where the block is correct.
+ * a red marker around a wrong block, an orange one around a block that shouldn't be there,
+ * and nothing where the block is correct.
  * These are block displays that only exist as packets, so nothing ends up in the world save.
  */
 public final class GhostRenderer {
     private static final float GHOST_SCALE = 0.6f;
     /** Slightly bigger than a block, so the marker is visible around it. */
     private static final float MARKER_SCALE = 1.02f;
-    private static final BlockState MARKER = Blocks.STAINED_GLASS.red().defaultBlockState();
+    private static final BlockState WRONG_MARKER = Blocks.STAINED_GLASS.red().defaultBlockState();
+    private static final BlockState EXTRA_MARKER = Blocks.STAINED_GLASS.orange().defaultBlockState();
+    private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     /** Only chunks this close to the player get ghosts, so big builds don't flood the client. */
     private static final int CHUNK_RADIUS = 2;
 
     private final Placement placement;
     private final ServerLevel level;
     private final Map<ChunkPos, Map<BlockPos, BlockState>> blocksByChunk = new HashMap<>();
+    /** All positions of the layer, also where the build has air. Only filled in for chunks the player came near. */
+    private final Map<ChunkPos, List<BlockPos>> areaByChunk = new HashMap<>();
     private final Map<ChunkPos, ShownChunk> shown = new HashMap<>();
     private ServerPlayer viewer;
 
@@ -46,6 +52,7 @@ public final class GhostRenderer {
     public void refresh() {
         hide();
         blocksByChunk.clear();
+        areaByChunk.clear();
         placement.layerBlocks().forEach((pos, state) ->
                 blocksByChunk.computeIfAbsent(ChunkPos.containing(pos), chunk -> new HashMap<>()).put(pos, state));
     }
@@ -67,13 +74,17 @@ public final class GhostRenderer {
 
         for (int x = center.x() - CHUNK_RADIUS; x <= center.x() + CHUNK_RADIUS; x++) {
             for (int z = center.z() - CHUNK_RADIUS; z <= center.z() + CHUNK_RADIUS; z++) {
-                Map<BlockPos, BlockState> blocks = blocksByChunk.get(new ChunkPos(x, z));
+                ChunkPos chunkPos = new ChunkPos(x, z);
+                List<BlockPos> area = areaByChunk.computeIfAbsent(chunkPos, placement::layerArea);
                 // Never loads chunks: one that isn't there yet is picked up by a later update.
-                LevelChunk chunk = blocks == null ? null : level.getChunkSource().getChunkNow(x, z);
+                LevelChunk chunk = area.isEmpty() ? null : level.getChunkSource().getChunkNow(x, z);
                 if (chunk == null) continue;
-                ShownChunk shownChunk = shown.computeIfAbsent(new ChunkPos(x, z), pos -> new ShownChunk(level));
-                blocks.forEach((pos, state) ->
-                        shownChunk.show(pos, state, BuildChecker.check(state, chunk.getBlockState(pos))));
+                Map<BlockPos, BlockState> blocks = blocksByChunk.getOrDefault(chunkPos, Map.of());
+                ShownChunk shownChunk = shown.computeIfAbsent(chunkPos, pos -> new ShownChunk(level));
+                for (BlockPos pos : area) {
+                    BlockState state = blocks.getOrDefault(pos, AIR);
+                    shownChunk.show(pos, state, BuildChecker.check(state, chunk.getBlockState(pos)));
+                }
                 // Does nothing if the player is already watching.
                 shownChunk.holder.startWatching(player);
             }
@@ -120,9 +131,11 @@ public final class GhostRenderer {
             if (old != null) holder.removeElement(old);
             if (result == BuildChecker.Result.CORRECT) return;
 
-            BlockDisplayElement display = result == BuildChecker.Result.MISSING
-                    ? createDisplay(pos, state, GHOST_SCALE)
-                    : createDisplay(pos, MARKER, MARKER_SCALE);
+            BlockDisplayElement display = switch (result) {
+                case WRONG -> createDisplay(pos, WRONG_MARKER, MARKER_SCALE);
+                case EXTRA -> createDisplay(pos, EXTRA_MARKER, MARKER_SCALE);
+                default -> createDisplay(pos, state, GHOST_SCALE);
+            };
             displays.put(pos, display);
             holder.addElement(display);
         }

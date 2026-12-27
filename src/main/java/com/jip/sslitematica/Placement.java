@@ -2,10 +2,13 @@ package com.jip.sslitematica;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -72,6 +75,19 @@ public final class Placement {
     public Map<BlockPos, BlockState> layerBlocks() {
         Map<BlockPos, BlockState> result = new HashMap<>();
         schematic.layer(layer).forEach((pos, state) -> result.put(toWorld(pos), state.rotate(rotation)));
+        return result;
+    }
+
+    /** The part of one chunk that the current layer covers, air included. Empty if they don't overlap. */
+    public List<BlockPos> layerArea(ChunkPos chunk) {
+        List<BlockPos> result = new ArrayList<>();
+        int endX = Math.min(chunk.getMaxBlockX() + 1, origin.getX() + size().getX());
+        int endZ = Math.min(chunk.getMaxBlockZ() + 1, origin.getZ() + size().getZ());
+        for (int x = Math.max(chunk.getMinBlockX(), origin.getX()); x < endX; x++) {
+            for (int z = Math.max(chunk.getMinBlockZ(), origin.getZ()); z < endZ; z++) {
+                result.add(new BlockPos(x, origin.getY() + layer, z));
+            }
+        }
         return result;
     }
 

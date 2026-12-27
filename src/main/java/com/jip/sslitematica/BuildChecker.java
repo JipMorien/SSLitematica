@@ -11,7 +11,9 @@ import java.util.List;
 /** Compares a block in the world with the block the build needs there. */
 public final class BuildChecker {
     public enum Result {
-        MISSING, CORRECT, WRONG
+        MISSING, CORRECT, WRONG,
+        /** There is a block where the build has air. */
+        EXTRA
     }
 
     /**
@@ -48,10 +50,10 @@ public final class BuildChecker {
     }
 
     public static Result check(BlockState expected, BlockState found) {
+        if (expected.isAir()) return isEmpty(found) ? Result.CORRECT : Result.EXTRA;
         if (expected == found) return Result.CORRECT;
         if (!found.is(expected.getBlock())) {
-            // Grass, snow, water and other blocks you can build straight over count as empty.
-            return found.isAir() || found.canBeReplaced() ? Result.MISSING : Result.WRONG;
+            return isEmpty(found) ? Result.MISSING : Result.WRONG;
         }
         if (isHalfOfDoubleSlab(expected, found)) return Result.MISSING;
         for (Property<?> property : CHOSEN_BY_PLAYER) {
@@ -65,6 +67,11 @@ public final class BuildChecker {
             if (difference != 0) return difference < 0 ? Result.MISSING : Result.WRONG;
         }
         return Result.CORRECT;
+    }
+
+    /** Grass, snow, water and other blocks you can build straight over count as empty. */
+    private static boolean isEmpty(BlockState found) {
+        return found.isAir() || found.canBeReplaced();
     }
 
     private static boolean isHalfOfDoubleSlab(BlockState expected, BlockState found) {

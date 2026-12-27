@@ -3,7 +3,8 @@
 	"package": "com.jip.sslitematica.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
-		"DialogClickMixin"
+		"DialogClickMixin",
+    "LeftClickMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

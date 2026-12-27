@@ -29,8 +29,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -50,6 +52,8 @@ public final class BlueprintCommand {
             Component.literal("Place it first with /" + NAME + " place"));
 
     private static final Map<UUID, Blueprint> BLUEPRINTS = new HashMap<>();
+    /** Players who want to see the edges of the whole build. */
+    private static final Set<UUID> OUTLINES = new HashSet<>();
 
     private BlueprintCommand() {
     }
@@ -77,6 +81,7 @@ public final class BlueprintCommand {
                                 .then(Commands.argument("number", IntegerArgumentType.integer(0))
                                         .executes(context -> change(context, placement -> placement.setLayer(
                                                 IntegerArgumentType.getInteger(context, "number"))))))
+                        .then(Commands.literal("outline").executes(BlueprintCommand::toggleOutline))
                         .then(Commands.literal("materials")
                                 .executes(BlueprintCommand::openMaterials)
                                 .then(Commands.literal("chat").executes(BlueprintCommand::listMaterials)))
@@ -89,7 +94,10 @@ public final class BlueprintCommand {
             remove(listener.player);
             PlacementStick.forget(listener.player);
         });
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> BLUEPRINTS.clear());
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            BLUEPRINTS.clear();
+            OUTLINES.clear();
+        });
     }
 
     /** "move 3" goes the way the player faces, "move 3 up" goes in a fixed direction. */
@@ -126,7 +134,7 @@ public final class BlueprintCommand {
         ServerPlayer player = context.getSource().getServer().getPlayerList().getPlayer(playerId);
         if (player == null) return; // Left while the file was loading.
         remove(player);
-        BLUEPRINTS.put(playerId, new Blueprint(schematic));
+        BLUEPRINTS.put(playerId, new Blueprint(schematic, OUTLINES.contains(playerId)));
         reply(context, "Loaded " + schematic.name() + " (" + schematic.size().toShortString() + ", "
                 + schematic.blocks().size() + " blocks). Use /" + NAME + " stick to place it by looking, or /" + NAME + " place to put it where you stand");
     }
@@ -167,6 +175,21 @@ public final class BlueprintCommand {
         blueprint.change(player, change);
         replyWithPlacement(context, blueprint.placement());
         return 1;
+    }
+
+    private static int toggleOutline(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        boolean on = toggleOutline(context.getSource().getPlayerOrException());
+        reply(context, "Outline around the whole build: " + (on ? "on" : "off"));
+        return 1;
+    }
+
+    /** Returns whether the outline is on now. The choice also counts for blueprints they load later. */
+    static boolean toggleOutline(ServerPlayer player) {
+        boolean on = OUTLINES.add(player.getUUID());
+        if (!on) OUTLINES.remove(player.getUUID());
+        Blueprint blueprint = get(player);
+        if (blueprint != null) blueprint.setOutlineWanted(player, on);
+        return on;
     }
 
     private static int openMaterials(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {

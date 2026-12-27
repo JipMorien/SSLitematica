@@ -77,4 +77,13 @@ class BuildCheckerTest {
         assertCheck(Result.MISSING, candle.setValue(BlockStateProperties.CANDLES, 3), candle);
         assertCheck(Result.WRONG, candle, candle.setValue(BlockStateProperties.CANDLES, 3));
     }
+
+    @Test
+    void blockWhereTheBuildHasAirIsExtra() {
+        BlockState air = Blocks.AIR.defaultBlockState();
+        assertEquals(Result.EXTRA, BuildChecker.check(air, Blocks.STONE.defaultBlockState()));
+        assertEquals(Result.CORRECT, BuildChecker.check(air, air));
+        assertEquals(Result.CORRECT, BuildChecker.check(air, Blocks.SHORT_GRASS.defaultBlockState()));
+        assertEquals(Result.CORRECT, BuildChecker.check(air, Blocks.WATER.defaultBlockState()));
+    }
 }

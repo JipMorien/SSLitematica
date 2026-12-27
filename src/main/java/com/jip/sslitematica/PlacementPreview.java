@@ -29,6 +29,9 @@ final class PlacementPreview {
     /** Ghosts further than this from the middle of the build are left out, to not flood the client. */
     private static final int RADIUS = 40;
 
+    /** Moving things glide to the next position in this many ticks instead of jumping. */
+    static final int GLIDE_TICKS = 2;
+
     private final Placement placement;
     private final ServerLevel level;
     private final ServerPlayer viewer;
@@ -48,8 +51,7 @@ final class PlacementPreview {
         this.viewer = viewer;
 
         anchor.setOverridePos(Vec3.atLowerCornerOf(placement.origin()));
-        // Glide to the next position instead of jumping.
-        anchor.setTeleportDuration(2);
+        anchor.setTeleportDuration(GLIDE_TICKS);
         holder.addElement(anchor);
         Vec3i size = placement.size();
         placement.layerBlocks().forEach((pos, state) -> {
