@@ -185,6 +185,10 @@ public final class LitematicReader {
                 new Dynamic<>(NbtOps.INSTANCE, oldTag), dataVersion, currentVersion).getValue();
 
         if (tag instanceof CompoundTag state) {
+            // Some tools, such as Litemapy, still write the old field names in files marked as 26.3.
+            renameField(state, NbtUtils.LEGACY_BLOCK_STATE_ID_TAG, "id");
+            renameField(state, NbtUtils.LEGACY_BLOCKSTATE_PROPERTY_TAG, "properties");
+
             Identifier id = Identifier.tryParse(state.getStringOr("id", ""));
             if (id != null && BuiltInRegistries.BLOCK.containsKey(id)) {
                 return NbtUtils.readBlockState(BuiltInRegistries.BLOCK, state);
@@ -192,6 +196,14 @@ public final class LitematicReader {
             unknownBlocks.add(id == null ? "(invalid name)" : id.toString());
         }
         return Blocks.AIR.defaultBlockState();
+    }
+
+    private static void renameField(CompoundTag tag, String oldName, String newName) {
+        Tag value = tag.get(oldName);
+        if (value != null && !tag.contains(newName)) {
+            tag.put(newName, value);
+            tag.remove(oldName);
+        }
     }
 
     private static void addBlocks(Region region, int offsetX, int offsetY, int offsetZ,

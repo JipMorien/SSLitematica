@@ -6,6 +6,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
@@ -113,6 +114,19 @@ class LitematicReaderTest {
     }
 
     @Test
+    void readsOldFieldNamesInCurrentFiles() throws IOException {
+        CompoundTag stairs = block("minecraft:oak_stairs");
+        CompoundTag properties = new CompoundTag();
+        properties.putString("facing", "west");
+        stairs.put("Properties", properties);
+        int current = SharedConstants.getCurrentVersion().dataVersion().version();
+        write("a.litematic", current, region(0, 0, 0, 1, 1, 1, 0, stairs));
+
+        assertEquals(Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.WEST),
+                LitematicReader.read(folder, "a.litematic").blocks().get(BlockPos.ZERO));
+    }
+
+    @Test
     void upgradesRenamedBlocks() throws IOException {
         // 1.20.1 called it "grass", 1.20.3 renamed it to "short_grass".
         write("a.litematic", V1_20_1, region(0, 0, 0, 1, 1, 1, 0, block("minecraft:grass")));
@@ -144,6 +158,22 @@ class LitematicReaderTest {
         assertEquals(Map.of(
                 new BlockPos(0, 0, 0), Blocks.STONE.defaultBlockState(),
                 new BlockPos(5, 0, 0), Blocks.DIRT.defaultBlockState()), result.blocks());
+    }
+
+    @Test
+    void readsRealFile() throws IOException {
+        Path resources = Path.of("src/test/resources");
+        CompoundTag regions = NbtIo.readCompressed(resources.resolve("wizard-tower.litematic"),
+                NbtAccounter.unlimitedHeap()).getCompoundOrEmpty("Regions");
+        for (String key : regions.keySet()) {
+            int paletteSize = regions.getCompoundOrEmpty(key).getListOrEmpty("BlockStatePalette").size();
+            assertEquals(4, LitematicReader.bitsPerEntry(paletteSize));
+        }
+
+        Schematic tower = LitematicReader.read(resources, "wizard-tower.litematic");
+
+        assertEquals(new Vec3i(13, 33, 13), tower.size());
+        assertEquals(1004, tower.blocks().size());
     }
 
     @Test
