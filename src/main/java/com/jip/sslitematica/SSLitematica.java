@@ -22,6 +22,8 @@ public class SSLitematica implements ModInitializer {
 		// Proceed with mild caution.
 
 		LOGGER.info("Hello Fabric world!");
+
+		GhostTestCommand.register(); // Temporary, see GhostTestCommand.
 	}
 
 	public static Identifier id(String path) {
