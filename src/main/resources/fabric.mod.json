@@ -3,13 +3,13 @@
 	"id": "sslitematica",
 	"version": "${version}",
 	"name": "SSLitematica",
-	"description": "This is an example description! Tell everyone what your mod is about!",
+	"description": "Shows .litematic builds in the world as ghost blocks. Players join with a normal Minecraft client; only the server needs this mod.",
 	"authors": [
-		"Me!"
+		"JipMorien"
 	],
 	"contact": {
-		"homepage": "https://fabricmc.net/",
-		"sources": "https://github.com/FabricMC/fabric-example-mod"
+		"homepage": "https://github.com/JipMorien/SSLitematica",
+		"sources": "https://github.com/JipMorien/SSLitematica"
 	},
 	"license": "CC0-1.0",
 	"icon": "assets/sslitematica/icon.png",

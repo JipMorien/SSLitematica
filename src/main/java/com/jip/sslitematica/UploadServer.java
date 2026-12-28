@@ -84,7 +84,7 @@ final class UploadServer {
 
     /** The player's own link, or empty if uploading is off. */
     static Optional<URI> linkFor(ServerPlayer player) {
-        if (web == null) return Optional.empty();
+        if (web == null || !canReach(player)) return Optional.empty();
         String key = PLAYER_BY_KEY.entrySet().stream()
                 .filter(entry -> entry.getValue().equals(player.getUUID()))
                 .map(Map.Entry::getKey).findFirst().orElse(null);
@@ -95,6 +95,12 @@ final class UploadServer {
             PLAYER_BY_KEY.put(key, player.getUUID());
         }
         return Optional.of(URI.create(address + "/" + key));
+    }
+
+    /** With the standard settings only this computer can open the page, so friends who join from elsewhere get no link. */
+    private static boolean canReach(ServerPlayer player) {
+        return !web.getAddress().getAddress().isLoopbackAddress()
+                || player.connection.getRemoteAddress() instanceof InetSocketAddress from && from.getAddress().isLoopbackAddress();
     }
 
     static void forget(ServerPlayer player) {
@@ -162,7 +168,7 @@ final class UploadServer {
 
     private static boolean mayUpload(UUID playerId) {
         ServerPlayer player = minecraft.getPlayerList().getPlayer(playerId);
-        return player != null && BlueprintMenu.mayUse(player);
+        return player != null && Access.mayUse(player);
     }
 
     private static void announce(UUID playerId, String file) {

@@ -73,7 +73,7 @@ public final class BlueprintCommand {
     public static void register() {
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> dispatcher.register(
                 Commands.literal(NAME)
-                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                        .requires(Access::mayUse)
                         .executes(BlueprintCommand::openMenu)
                         .then(Commands.literal("load")
                                 .then(Commands.argument("file", StringArgumentType.greedyString())
@@ -97,6 +97,7 @@ public final class BlueprintCommand {
 
         PlacementStick.register();
         ServerLifecycleEvents.SERVER_STARTING.register(server -> {
+            Access.load();
             BlueprintLibrary.createFolder();
             UploadServer.start(server);
         });

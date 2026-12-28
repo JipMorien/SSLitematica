@@ -1,7 +1,6 @@
 package com.jip.sslitematica;
 
 import net.minecraft.ChatFormatting;
-import net.minecraft.commands.Commands;
 import net.minecraft.core.Holder;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.StringTag;
@@ -75,7 +74,7 @@ public final class BlueprintMenu {
 
     /** Handles a click in the window. This comes from the player's game, so it may contain anything. */
     public static void onClick(ServerPlayer player, Identifier clicked, Optional<Tag> payload) {
-        if (!mayUse(player)) return;
+        if (!Access.mayUse(player)) return; // The window also works without typing the command.
         int page = OPEN.getOrDefault(player.getUUID(), 0);
         if (clicked.equals(LOAD)) {
             // The reader refuses names that point outside the folder.
@@ -98,11 +97,6 @@ public final class BlueprintMenu {
         } else if (clicked.equals(DONE)) {
             close(player);
         }
-    }
-
-    /** The window can be used without typing the command, so it needs its own check. */
-    static boolean mayUse(ServerPlayer player) {
-        return Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(player.createCommandSourceStack());
     }
 
     private static void close(ServerPlayer player) {
