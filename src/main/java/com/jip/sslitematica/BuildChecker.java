@@ -1,5 +1,6 @@
 package com.jip.sslitematica;
 
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
@@ -52,6 +53,8 @@ public final class BuildChecker {
     public static Result check(BlockState expected, BlockState found) {
         if (expected.isAir()) return isEmpty(found) ? Result.CORRECT : Result.EXTRA;
         if (expected == found) return Result.CORRECT;
+        // Grass grows over dirt by itself.
+        if (expected.is(Blocks.DIRT) && found.is(Blocks.GRASS_BLOCK)) return Result.CORRECT;
         if (!found.is(expected.getBlock())) {
             return isEmpty(found) ? Result.MISSING : Result.WRONG;
         }

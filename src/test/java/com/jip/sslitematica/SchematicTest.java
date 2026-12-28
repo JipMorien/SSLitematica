@@ -70,4 +70,5 @@ class SchematicTest {
         for (BlockPos pos : BlockPos.betweenClosed(0, 0, 0, 99, 29, 99)) blocks.put(pos.immutable(), Blocks.STONE.defaultBlockState());
         assertTimeoutPreemptively(Duration.ofSeconds(10), () -> new Schematic("big", new Vec3i(100, 30, 100), blocks));
     }
+
 }

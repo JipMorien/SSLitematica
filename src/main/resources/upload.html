@@ -39,7 +39,7 @@
 
   async function upload(file, row, result) {
     try {
-      if (file.size > 16 * 1024 * 1024) throw new Error('That file is too big, the limit is 16 MB');
+      if (file.size > 64 * 1024 * 1024) throw new Error('That file is too big, the limit is 64 MB');
       const answer = await fetch(location.pathname + '?name=' + encodeURIComponent(file.name), { method: 'POST', body: file });
       result.textContent = await answer.text();
       if (answer.ok) result.textContent += '. You can go back to the game.';

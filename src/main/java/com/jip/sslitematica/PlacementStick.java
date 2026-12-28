@@ -104,6 +104,10 @@ public final class PlacementStick {
     }
 
     private static void changeLayer(ServerPlayer player, Blueprint blueprint, int change) {
+        if (blueprint.view() != View.LAYER) {
+            player.sendOverlayMessage(Component.literal("Choose \"one layer\" in /blueprint to go through the layers"));
+            return;
+        }
         blueprint.change(player, placement -> placement.setLayer(placement.layer() + change));
         player.sendOverlayMessage(Component.literal(blueprint.layerProgress().toString()));
     }

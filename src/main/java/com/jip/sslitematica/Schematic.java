@@ -13,23 +13,18 @@ import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.block.state.properties.SlabType;
 
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.Map;
 
 /** A loaded build. Positions are relative to its lowest corner; air is left out. */
 public final class Schematic {
     private final String name;
     private final Vec3i size;
-    private final Map<BlockPos, BlockState> blocks;
-    /** The same blocks, but sorted by height, so going to another layer is quick in a big build too. */
-    private final Map<Integer, Map<BlockPos, BlockState>> layers = new HashMap<>();
+    private final BlockGrid blocks;
 
     public Schematic(String name, Vec3i size, Map<BlockPos, BlockState> blocks) {
         this.name = name;
         this.size = size;
-        // Not Map.copyOf: that takes minutes for a big build, because many block positions share a hash code.
-        this.blocks = Collections.unmodifiableMap(new HashMap<>(blocks));
-        blocks.forEach((pos, state) -> layers.computeIfAbsent(pos.getY(), y -> new HashMap<>()).put(pos, state));
+        this.blocks = BlockGrid.of(size, blocks);
     }
 
     public String name() {
@@ -41,22 +36,16 @@ public final class Schematic {
     }
 
     public Map<BlockPos, BlockState> blocks() {
-        return blocks;
+        return Collections.unmodifiableMap(blocks);
     }
 
-    /** All blocks at one height, where 0 is the bottom layer. */
-    public Map<BlockPos, BlockState> layer(int y) {
-        return Collections.unmodifiableMap(layers.getOrDefault(y, Map.of()));
+    BlockGrid grid() {
+        return blocks;
     }
 
     /** How many of each item you need. */
     public Map<Item, Integer> materials() {
-        Map<Item, Integer> result = new HashMap<>();
-        for (BlockState state : blocks.values()) {
-            int count = itemCount(state);
-            if (count > 0) result.merge(state.getBlock().asItem(), count, Integer::sum);
-        }
-        return result;
+        return blocks.materials();
     }
 
     /** How many items it takes to place this block: 2 for a double slab, 0 for the second half of a door or bed. */

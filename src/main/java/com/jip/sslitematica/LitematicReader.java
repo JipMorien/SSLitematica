@@ -2,7 +2,6 @@ package com.jip.sslitematica;
 
 import com.mojang.serialization.Dynamic;
 import net.minecraft.SharedConstants;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -24,9 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -36,10 +33,12 @@ import java.util.TreeSet;
  */
 public final class LitematicReader {
     static final String EXTENSION = ".litematic";
-    static final int MAX_FILE_BYTES = 16 * 1024 * 1024;
+    static final int MAX_FILE_BYTES = 64 * 1024 * 1024;
     static final String TOO_BIG = "That file is too big, the limit is " + MAX_FILE_BYTES / 1024 / 1024 + " MB";
     private static final int MAX_SIDE = 4096;
-    private static final int MAX_BLOCKS = 1_000_000;
+    private static final int MAX_BLOCKS = 50_000_000;
+    /** How much memory an unpacked file may take. Enough for about 200 million positions, air included. */
+    private static final long MAX_UNPACKED_BYTES = 256L * 1024 * 1024;
 
     private LitematicReader() {
     }
@@ -63,7 +62,7 @@ public final class LitematicReader {
     static Schematic read(InputStream content, String fallbackName) throws IOException {
         CompoundTag root;
         try {
-            root = NbtIo.readCompressed(content, NbtAccounter.create(NbtAccounter.UNCOMPRESSED_NBT_QUOTA));
+            root = NbtIo.readCompressed(content, NbtAccounter.create(MAX_UNPACKED_BYTES));
         } catch (IOException | RuntimeException e) {
             throw new IOException("That file is broken, too big or not a litematic", e);
         }
@@ -118,7 +117,7 @@ public final class LitematicReader {
         }
         Vec3i size = new Vec3i(checkSide(maxX - minX), checkSide(maxY - minY), checkSide(maxZ - minZ));
 
-        Map<BlockPos, BlockState> blocks = new HashMap<>();
+        BlockGrid blocks = new BlockGrid(size);
         for (Region region : regions) {
             addBlocks(region, (int) (region.x - minX), (int) (region.y - minY), (int) (region.z - minZ), blocks);
         }
@@ -216,7 +215,7 @@ public final class LitematicReader {
     }
 
     private static void addBlocks(Region region, int offsetX, int offsetY, int offsetZ,
-                                  Map<BlockPos, BlockState> blocks) throws IOException {
+                                  BlockGrid blocks) throws IOException {
         int bits = bitsPerEntry(region.palette.size());
         long volume = (long) region.sizeX * region.sizeY * region.sizeZ;
         if (region.data.length < (volume * bits + 63) / 64) {
@@ -234,7 +233,7 @@ public final class LitematicReader {
                     BlockState state = region.palette.get(paletteIndex);
                     if (state.isAir()) continue;
 
-                    blocks.put(new BlockPos(offsetX + x, offsetY + y, offsetZ + z), state);
+                    blocks.set(offsetX + x, offsetY + y, offsetZ + z, state);
                     if (blocks.size() > MAX_BLOCKS) {
                         throw new IOException("That schematic is too big, the limit is " + MAX_BLOCKS + " blocks");
                     }

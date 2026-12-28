@@ -38,6 +38,7 @@ import java.util.UUID;
 public final class BlueprintMenu {
     private static final Identifier LOAD = SSLitematica.id("menu_load");
     private static final Identifier PAGE = SSLitematica.id("menu_page");
+    private static final Identifier VIEW = SSLitematica.id("menu_view");
     private static final Identifier OUTLINE = SSLitematica.id("menu_outline");
     private static final Identifier REFRESH = SSLitematica.id("menu_refresh");
     private static final Identifier DONE = SSLitematica.id("menu_done");
@@ -84,6 +85,11 @@ public final class BlueprintMenu {
             });
         } else if (clicked.equals(PAGE)) {
             payload.flatMap(Tag::asInt).ifPresent(number -> show(player, number));
+        } else if (clicked.equals(VIEW)) {
+            int number = payload.flatMap(Tag::asInt).orElse(-1);
+            if (number < 0 || number >= View.values().length) return;
+            BlueprintCommand.setView(player, View.values()[number]);
+            show(player, page);
         } else if (clicked.equals(OUTLINE)) {
             BlueprintCommand.toggleOutline(player);
             show(player, page);
@@ -145,6 +151,7 @@ public final class BlueprintMenu {
                     .append("   Page " + (page + 1) + " of " + pages + "   ")
                     .append(pageLink("Next >", page + 1, pages))));
         }
+        body.add(message(createViewLinks(BlueprintCommand.view(player))));
         boolean outline = BlueprintCommand.wantsOutline(player);
         body.add(message(Component.literal("Outline around the whole build: ")
                 .append(Component.literal(outline ? "on" : "off")
@@ -160,6 +167,17 @@ public final class BlueprintMenu {
                 : button("Refresh", new ClickEvent.Custom(REFRESH, Optional.empty()));
         // The game also uses the second button for Esc.
         return new ConfirmationDialog(data, left, button("Done", new ClickEvent.Custom(DONE, Optional.empty())));
+    }
+
+    private static Component createViewLinks(View current) {
+        MutableComponent links = Component.literal("Show:");
+        for (View view : View.values()) {
+            links.append("   ").append(Component.literal(view.label)
+                    .withStyle(view == current ? ChatFormatting.GREEN : ChatFormatting.GRAY, ChatFormatting.UNDERLINE)
+                    .withStyle(style -> style.withClickEvent(
+                            new ClickEvent.Custom(VIEW, Optional.of(IntTag.valueOf(view.ordinal()))))));
+        }
+        return links;
     }
 
     private static Component createLabel(BlueprintLibrary.Info row, int widestName, int widestDetails) {

@@ -17,10 +17,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -86,14 +83,14 @@ class PlacementTest {
         Placement placement = small();
         placement.rotate(Rotation.CLOCKWISE_90);
         assertEquals(Direction.NORTH,
-                placement.layerBlocks().get(ORIGIN.offset(4, 0, 0)).getValue(StairBlock.FACING));
+                layerBlocks(placement).get(ORIGIN.offset(4, 0, 0)).getValue(StairBlock.FACING));
     }
 
     @Test
     void showsOnlyTheCurrentLayer() {
         Placement placement = small();
         placement.setLayer(1);
-        assertEquals(Map.of(ORIGIN.offset(2, 1, 4), Blocks.STONE.defaultBlockState()), placement.layerBlocks());
+        assertEquals(Map.of(ORIGIN.offset(2, 1, 4), Blocks.STONE.defaultBlockState()), layerBlocks(placement));
     }
 
     @Test
@@ -127,7 +124,7 @@ class PlacementTest {
         Map<BlockPos, BlockState> world = new HashMap<>();
         for (int y = 0; y < tower.size().getY(); y++) {
             placement.setLayer(y);
-            world.putAll(placement.layerBlocks());
+            world.putAll(layerBlocks(placement));
         }
 
         assertEquals(1004, world.size());
@@ -149,23 +146,30 @@ class PlacementTest {
         assertTrue(ladders > 0);
     }
 
-    @Test
-    void layerAreaCoversWholeLayerOnce() {
-        Placement placement = small();
-        placement.rotate(Rotation.CLOCKWISE_90);
-        placement.setLayer(1);
-        Set<BlockPos> all = new HashSet<>();
-        int count = 0;
-        for (int x = 5; x <= 7; x++) {
-            for (int z = -14; z <= -11; z++) {
-                List<BlockPos> area = placement.layerArea(new ChunkPos(x, z));
-                all.addAll(area);
-                count += area.size();
+    /** Finds the blocks of the current layer the way the renderer does: chunk by chunk, from world positions. */
+    private static Map<BlockPos, BlockState> layerBlocks(Placement placement) {
+        Map<BlockPos, BlockState> result = new HashMap<>();
+        for (int x = 4; x <= 8; x++) {
+            for (int z = -15; z <= -10; z++) {
+                for (BlockPos column : placement.columnsIn(new ChunkPos(x, z))) {
+                    BlockPos pos = column.above(placement.layer());
+                    BlockState state = placement.blockAt(pos.getX(), pos.getY(), pos.getZ());
+                    if (state != null) result.put(pos, state);
+                }
             }
         }
-        assertEquals(15, count);
-        assertEquals(15, all.size());
-        assertTrue(all.contains(ORIGIN.offset(4, 1, 2)));
-        assertTrue(all.containsAll(placement.layerBlocks().keySet()));
+        return result;
+    }
+
+    @Test
+    void toSchematicIsTheOppositeOfToWorld() {
+        for (Rotation turn : Rotation.values()) {
+            Placement placement = small();
+            placement.rotate(turn);
+            for (BlockPos pos : BlockPos.betweenClosed(0, 0, 0, 2, 1, 4)) {
+                BlockPos world = placement.toWorld(pos);
+                assertEquals(pos, placement.toSchematic(world.getX(), world.getY(), world.getZ()));
+            }
+        }
     }
 }

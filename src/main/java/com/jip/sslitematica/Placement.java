@@ -7,9 +7,7 @@ import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * A schematic put somewhere in the world.
@@ -71,21 +69,35 @@ public final class Placement {
         return schematicPos.rotate(rotation).offset(shiftX, 0, shiftZ).offset(origin);
     }
 
-    /** What should be in the world on the current layer: world positions and rotated blocks. */
-    public Map<BlockPos, BlockState> layerBlocks() {
-        Map<BlockPos, BlockState> result = new HashMap<>();
-        schematic.layer(layer).forEach((pos, state) -> result.put(toWorld(pos), state.rotate(rotation)));
-        return result;
+    /** The block the build needs at a world position, turned the right way. Null if that is air or outside the build. */
+    BlockState blockAt(int worldX, int worldY, int worldZ) {
+        BlockPos pos = toSchematic(worldX, worldY, worldZ);
+        BlockState state = schematic.grid().get(pos.getX(), pos.getY(), pos.getZ());
+        return state == null ? null : state.rotate(rotation);
     }
 
-    /** The part of one chunk that the current layer covers, air included. Empty if they don't overlap. */
-    public List<BlockPos> layerArea(ChunkPos chunk) {
+    /** The opposite of toWorld. */
+    BlockPos toSchematic(int worldX, int worldY, int worldZ) {
+        int x = worldX - origin.getX();
+        int y = worldY - origin.getY();
+        int z = worldZ - origin.getZ();
+        Vec3i size = schematic.size();
+        return switch (rotation) {
+            case NONE -> new BlockPos(x, y, z);
+            case CLOCKWISE_90 -> new BlockPos(z, y, size.getZ() - 1 - x);
+            case CLOCKWISE_180 -> new BlockPos(size.getX() - 1 - x, y, size.getZ() - 1 - z);
+            case COUNTERCLOCKWISE_90 -> new BlockPos(size.getX() - 1 - z, y, x);
+        };
+    }
+
+    /** The columns of one chunk that the build covers, at the height of its bottom. Empty if they don't overlap. */
+    List<BlockPos> columnsIn(ChunkPos chunk) {
         List<BlockPos> result = new ArrayList<>();
         int endX = Math.min(chunk.getMaxBlockX() + 1, origin.getX() + size().getX());
         int endZ = Math.min(chunk.getMaxBlockZ() + 1, origin.getZ() + size().getZ());
         for (int x = Math.max(chunk.getMinBlockX(), origin.getX()); x < endX; x++) {
             for (int z = Math.max(chunk.getMinBlockZ(), origin.getZ()); z < endZ; z++) {
-                result.add(new BlockPos(x, origin.getY() + layer, z));
+                result.add(new BlockPos(x, origin.getY(), z));
             }
         }
         return result;

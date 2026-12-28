@@ -54,7 +54,8 @@ public final class MaterialList {
     private static final int TEXT_MARGIN = 8;
     private static final int BUTTON_WIDTH = 150;
     /** Big builds are compared with the world over several ticks, so opening the list doesn't cause lag. */
-    private static final int BLOCKS_PER_TICK = 8_000;
+    private static final long NANOS_PER_TICK = 8_000_000;
+    private static final int BLOCKS_PER_STEP = 500;
 
     private final Blueprint blueprint;
     private final List<Row> rows = new ArrayList<>();
@@ -137,7 +138,8 @@ public final class MaterialList {
     private void countPlacedBlocks() {
         Placement placement = blueprint.placement();
         if (placement == null) return;
-        for (int i = 0; i < BLOCKS_PER_TICK && uncheckedBlocks.hasNext(); i++) {
+        long end = System.nanoTime() + NANOS_PER_TICK;
+        for (int i = 1; uncheckedBlocks.hasNext() && (i % BLOCKS_PER_STEP != 0 || System.nanoTime() < end); i++) {
             Map.Entry<BlockPos, BlockState> block = uncheckedBlocks.next();
             BlockPos pos = placement.toWorld(block.getKey());
             LevelChunk chunk = blueprint.level().getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);

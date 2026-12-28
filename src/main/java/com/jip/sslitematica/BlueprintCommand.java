@@ -43,6 +43,8 @@ public final class BlueprintCommand {
             Component.literal("Place it first with /" + NAME + " place"));
 
     private static final Map<UUID, Blueprint> BLUEPRINTS = new HashMap<>();
+    /** How much each player wants to see. One layer if they haven't chosen. */
+    private static final Map<UUID, View> VIEWS = new HashMap<>();
     /** Players who want to see the edges of the whole build. */
     private static final Set<UUID> OUTLINES = new HashSet<>();
 
@@ -71,8 +73,8 @@ public final class BlueprintCommand {
                                         placement -> placement.rotate(Rotation.CLOCKWISE_90))))
                         .then(Commands.literal("layer")
                                 .then(Commands.argument("number", IntegerArgumentType.integer(0))
-                                        .executes(context -> change(context, placement -> placement.setLayer(
-                                                IntegerArgumentType.getInteger(context, "number"))))))
+                                        .executes(BlueprintCommand::goToLayer)))
+                        .then(viewCommand())
                         .then(Commands.literal("outline").executes(BlueprintCommand::toggleOutline))
                         .then(Commands.literal("materials")
                                 .executes(BlueprintCommand::openMaterials)
@@ -94,6 +96,7 @@ public final class BlueprintCommand {
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             BLUEPRINTS.clear();
+            VIEWS.clear();
             OUTLINES.clear();
         });
     }
@@ -111,6 +114,37 @@ public final class BlueprintCommand {
     private static int openMenu(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
         BlueprintMenu.open(context.getSource().getPlayerOrException());
         return 1;
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> viewCommand() {
+        LiteralArgumentBuilder<CommandSourceStack> command = Commands.literal("view");
+        for (View view : View.values()) {
+            command.then(Commands.literal(view.id).executes(context -> {
+                setView(context.getSource().getPlayerOrException(), view);
+                reply(context, "Now showing: " + view.label);
+                return 1;
+            }));
+        }
+        return command;
+    }
+
+    /** Also goes back to showing one layer, because you wouldn't see a difference otherwise. */
+    private static int goToLayer(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        placed(player);
+        setView(player, View.LAYER);
+        return change(context, placement -> placement.setLayer(IntegerArgumentType.getInteger(context, "number")));
+    }
+
+    static View view(ServerPlayer player) {
+        return VIEWS.getOrDefault(player.getUUID(), View.LAYER);
+    }
+
+    /** The choice also counts for blueprints they load later. */
+    static void setView(ServerPlayer player, View view) {
+        VIEWS.put(player.getUUID(), view);
+        Blueprint blueprint = get(player);
+        if (blueprint != null) blueprint.setView(player, view);
     }
 
     private static int load(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
@@ -140,7 +174,7 @@ public final class BlueprintCommand {
         ServerPlayer player = server.getPlayerList().getPlayer(playerId);
         if (player == null) return; // Left while the file was loading.
         remove(player);
-        BLUEPRINTS.put(playerId, new Blueprint(schematic, wantsOutline(player)));
+        BLUEPRINTS.put(playerId, new Blueprint(schematic, view(player), wantsOutline(player)));
         tell(server, playerId, Component.literal("Loaded " + schematic.name() + " (" + schematic.size().toShortString() + ", "
                 + schematic.blocks().size() + " blocks). Use /" + NAME + " stick to place it by looking, or /" + NAME
                 + " place to put it where you stand"));

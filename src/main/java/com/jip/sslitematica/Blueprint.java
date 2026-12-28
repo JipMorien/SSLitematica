@@ -4,6 +4,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Util;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -11,7 +12,9 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 /** One player's loaded schematic, and where they are putting it. */
@@ -26,15 +29,20 @@ final class Blueprint {
     private GhostRenderer renderer;
     /** Only there while the build moves along with the player's view. */
     private PlacementPreview preview;
+    private View view;
     private boolean outlineWanted;
     private BuildOutline outline;
     private boolean carried = true;
+    private CompletableFuture<List<GhostBox>> carriedGhosts;
+    private View ghostsView;
+    private int ghostsLayer;
     /** Checkboxes in the material list that the player changed themselves. */
     private final Map<Item, Boolean> checkedByPlayer = new HashMap<>();
     /** The material list that is being counted or is open. Null if there is none. */
     private MaterialList materialList;
 
-    Blueprint(Schematic schematic, boolean outlineWanted) {
+    Blueprint(Schematic schematic, View view, boolean outlineWanted) {
+        this.view = view;
         this.outlineWanted = outlineWanted;
         this.schematic = schematic;
     }
@@ -103,9 +111,20 @@ final class Blueprint {
         } else if (preview != null) {
             showInWorld(player);
         }
-        if (compare && renderer != null) renderer.update(player);
+        if (renderer != null) renderer.tick(player, compare);
         updateOutline(player);
         if (materialList != null) materialList.tick(player);
+    }
+
+    View view() {
+        return view;
+    }
+
+    void setView(ServerPlayer player, View newView) {
+        view = newView;
+        if (preview != null) showPreview(player);
+        else if (renderer != null) showInWorld(player);
+        updateOutline(player);
     }
 
     /** Shows or hides the edges of the whole build. */
@@ -114,13 +133,16 @@ final class Blueprint {
         updateOutline(player);
     }
 
-    /** What still has to happen on the current layer. Blocks in parts that aren't loaded count as missing. */
+    /** What still has to happen on the current layer. Blocks in parts of the world that aren't loaded count as missing. */
     Progress layerProgress() {
-        Map<BlockPos, BlockState> blocks = placement.layerBlocks();
-        int missing = 0;
-        for (Map.Entry<BlockPos, BlockState> block : blocks.entrySet()) {
-            // The second half of a door or bed comes with the first.
-            if (Schematic.itemCount(block.getValue()) > 0 && check(block.getKey(), block.getValue()) != BuildChecker.Result.CORRECT) missing++;
+        BlockPos from = placement.origin();
+        BlockPos to = from.offset(placement.size());
+        int missing = schematic.grid().placedByHand(placement.layer());
+        for (int x = from.getX() >> 4; x <= (to.getX() - 1) >> 4; x++) {
+            for (int z = from.getZ() >> 4; z <= (to.getZ() - 1) >> 4; z++) {
+                LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
+                if (chunk != null) missing -= countCorrect(chunk);
+            }
         }
         return new Progress(placement.layer(), schematic.size().getY() - 1, missing);
     }
@@ -151,7 +173,7 @@ final class Blueprint {
     }
 
     private void updateOutline(ServerPlayer player) {
-        boolean visible = outlineWanted && placement != null && level == player.level() && !player.isDeadOrDying();
+        boolean visible = (outlineWanted || view == View.OUTLINE) && placement != null && level == player.level() && !player.isDeadOrDying();
         if (outline != null && (!visible || !outline.isFor(player, placement))) {
             outline.hide();
             outline = null;
@@ -161,9 +183,32 @@ final class Blueprint {
         else outline.update();
     }
 
-    private BuildChecker.Result check(BlockPos pos, BlockState expected) {
-        LevelChunk chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-        return chunk == null ? BuildChecker.Result.MISSING : BuildChecker.check(expected, chunk.getBlockState(pos));
+    private int countCorrect(LevelChunk chunk) {
+        int correct = 0;
+        for (BlockPos column : placement.columnsIn(chunk.getPos())) {
+            BlockPos pos = column.above(placement.layer());
+            BlockState expected = placement.blockAt(pos.getX(), pos.getY(), pos.getZ());
+            // The second half of a door or bed comes with the first.
+            if (expected != null && Schematic.itemCount(expected) > 0
+                    && BuildChecker.check(expected, chunk.getBlockState(pos)) == BuildChecker.Result.CORRECT) correct++;
+        }
+        return correct;
+    }
+
+    /** Rotating doesn't change these, so keep them for the next time. */
+    private CompletableFuture<List<GhostBox>> carriedGhosts() {
+        if (carriedGhosts == null || ghostsView != view || ghostsLayer != placement.layer()) {
+            View wantedView = view;
+            int layer = placement.layer();
+            ghostsView = wantedView;
+            ghostsLayer = layer;
+            carriedGhosts = CompletableFuture.supplyAsync(
+                    () -> GhostBox.forCarrying(schematic, wantedView, layer), Util.backgroundExecutor()).exceptionally(error -> {
+                SSLitematica.LOGGER.error("Could not make the ghosts for {}", schematic.name(), error);
+                return List.of();
+            });
+        }
+        return carriedGhosts;
     }
 
     private void followView(ServerPlayer player) {
@@ -191,12 +236,12 @@ final class Blueprint {
 
     private void showPreview(ServerPlayer player) {
         hideGhosts();
-        preview = new PlacementPreview(placement, level, player);
+        preview = new PlacementPreview(placement, level, player, carriedGhosts());
     }
 
     private void showInWorld(ServerPlayer player) {
         hideGhosts();
-        renderer = new GhostRenderer(placement, level);
-        renderer.update(player);
+        renderer = new GhostRenderer(placement, level, view);
+        renderer.tick(player, true);
     }
 }

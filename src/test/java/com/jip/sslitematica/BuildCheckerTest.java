@@ -86,4 +86,12 @@ class BuildCheckerTest {
         assertEquals(Result.CORRECT, BuildChecker.check(air, Blocks.SHORT_GRASS.defaultBlockState()));
         assertEquals(Result.CORRECT, BuildChecker.check(air, Blocks.WATER.defaultBlockState()));
     }
+
+    @Test
+    void grassMayGrowOverDirt() {
+        BlockState dirt = Blocks.DIRT.defaultBlockState();
+        BlockState grass = Blocks.GRASS_BLOCK.defaultBlockState();
+        assertEquals(Result.CORRECT, BuildChecker.check(dirt, grass));
+        assertEquals(Result.WRONG, BuildChecker.check(grass, dirt));
+    }
 }
