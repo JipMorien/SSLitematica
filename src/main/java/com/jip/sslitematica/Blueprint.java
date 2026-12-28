@@ -6,6 +6,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Util;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.BlockHitResult;
@@ -26,7 +27,8 @@ final class Blueprint {
     /** Null until the player places the build or carries it somewhere. */
     private Placement placement;
     private ServerLevel level;
-    private GhostRenderer renderer;
+    /** Null while the build is carried or if only the outline is wanted. */
+    private WorldView renderer;
     /** Only there while the build moves along with the player's view. */
     private PlacementPreview preview;
     private View view;
@@ -116,6 +118,14 @@ final class Blueprint {
         if (materialList != null) materialList.tick(player);
     }
 
+    void chunkSent(ChunkPos pos) {
+        if (renderer != null) renderer.chunkSent(pos);
+    }
+
+    void blockChanged(ServerLevel changedLevel, BlockPos pos) {
+        if (renderer != null && changedLevel == level) renderer.blockChanged(pos);
+    }
+
     View view() {
         return view;
     }
@@ -123,7 +133,7 @@ final class Blueprint {
     void setView(ServerPlayer player, View newView) {
         view = newView;
         if (preview != null) showPreview(player);
-        else if (renderer != null) showInWorld(player);
+        else if (placement != null) showInWorld(player);
         updateOutline(player);
     }
 
@@ -241,7 +251,11 @@ final class Blueprint {
 
     private void showInWorld(ServerPlayer player) {
         hideGhosts();
-        renderer = new GhostRenderer(placement, level, view);
-        renderer.tick(player, true);
+        renderer = switch (view) {
+            case LAYER -> new GhostRenderer(placement, level);
+            case WHOLE -> new WholeView(placement, level);
+            case OUTLINE -> null;
+        };
+        if (renderer != null) renderer.tick(player, true);
     }
 }

@@ -24,25 +24,24 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Shows the current layer or the whole build to one player: a ghost where a block is missing,
- * a red marker around a wrong block, an orange one around a block that shouldn't be there,
- * and nothing where the block is correct.
- * The orange markers are only there for one layer: around a whole build, all terrain nearby would light up.
+ * Shows the current layer to one player: a ghost where a block is missing, a red marker around a wrong block,
+ * an orange one around a block that shouldn't be there, and nothing where the block is correct.
  * These are block displays that only exist as packets, so nothing ends up in the world save.
  *
- * <p>The game can only draw a few thousand displays smoothly. So blocks near the player get their own ghost,
- * and further away equal neighbours are joined, in steps that get coarser with the distance.
+ * <p>The game can only draw a few thousand displays smoothly. If that is enough, every block has its own ghost.
+ * In bigger builds only blocks near the player do. Further away equal neighbours are joined,
+ * in steps that get coarser with the distance.
  */
-public final class GhostRenderer {
+final class GhostRenderer implements WorldView {
     private static final BlockState WRONG_MARKER = Blocks.STAINED_GLASS.red().defaultBlockState();
     private static final BlockState EXTRA_MARKER = Blocks.STAINED_GLASS.orange().defaultBlockState();
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     /** Up to this many chunks away, everything is checked twice a second. */
     private static final int NEAR = 1;
-    /** Chunks near the player with more blocks than this are joined too. A full layer still fits. */
+    /** In a big build, chunks near the player with more blocks than this are joined too. A full layer still fits. */
     private static final int MAX_SINGLE_BLOCKS = 256;
-    /** What the game can draw smoothly. If there are more, everything that isn't near the player gets coarser. */
-    private static final int MAX_DISPLAYS = 4_000;
+    /** What the game can draw smoothly. */
+    static final int MAX_DISPLAYS = 4_000;
     private static final int MAX_STEP = 16;
     /** Time per tick for chunks that aren't shown yet, and for checking far chunks again. A tick has 50 ms. */
     private static final long LOAD_NANOS = 4_000_000;
@@ -50,28 +49,27 @@ public final class GhostRenderer {
 
     private final Placement placement;
     private final ServerLevel level;
-    private final View view;
     private final Map<ChunkPos, ShownChunk> shown = new LinkedHashMap<>();
     /** Chunks that still have to be shown, nearest first. */
     private List<ChunkPos> waiting = List.of();
     private ServerPlayer viewer;
     private ChunkPos center;
-    /** How many times the far steps have been doubled to stay under the limit. */
-    private int coarser;
+    /** 0 shows every block, 1 joins blocks that are far away, and each one after that doubles the steps. */
+    private int coarseness;
 
     /** Make a new one after moving, rotating or changing the layer. */
-    public GhostRenderer(Placement placement, ServerLevel level, View view) {
+    GhostRenderer(Placement placement, ServerLevel level) {
         this.placement = placement;
         this.level = level;
-        this.view = view;
+        coarseness = placement.schematic().grid().placedByHand(placement.layer()) <= MAX_DISPLAYS ? 0 : 1;
     }
 
-    /** Call this every tick, and ask to check the blocks near the player about twice a second. */
+    @Override
     public void tick(ServerPlayer player, boolean checkNear) {
         // After dying (a new player object) or changing dimension, the client has forgotten its ghosts.
         boolean canSee = player.level() == level && !player.isDeadOrDying();
         if (player != viewer || !canSee) hide();
-        if (!canSee || view == View.OUTLINE) return;
+        if (!canSee) return;
         viewer = player;
         if (!player.chunkPosition().equals(center)) moveTo(player.chunkPosition());
 
@@ -84,7 +82,7 @@ public final class GhostRenderer {
         checkFar();
     }
 
-    /** Removes all ghosts and markers from the player's screen. */
+    @Override
     public void hide() {
         shown.values().forEach(chunk -> chunk.holder.destroy());
         shown.clear();
@@ -134,9 +132,11 @@ public final class GhostRenderer {
             check(pos, chunk);
             displays += chunk.displays.size();
         }
-        if (displays > MAX_DISPLAYS && MAX_STEP >> coarser > 1) {
-            coarser++;
+        if (displays > MAX_DISPLAYS && 1 << coarseness <= MAX_STEP) {
+            coarseness++;
             updateSteps();
+            // Also the near ones, because crowded chunks are joined now.
+            shown.values().forEach(chunk -> chunk.results = null);
             return;
         }
 
@@ -185,11 +185,9 @@ public final class GhostRenderer {
     /** How many blocks are joined into one at this distance. 0 means every block has its own ghost. */
     private int step(ChunkPos pos) {
         int distance = distance(pos);
-        if (distance <= NEAR) return 0;
-        int step = view == View.LAYER
-                ? distance <= 3 ? 1 : distance <= 6 ? 2 : 4
-                : distance <= 2 ? 2 : distance <= 5 ? 4 : 8;
-        return Math.min(MAX_STEP, step << coarser);
+        if (coarseness == 0 || distance <= NEAR) return 0;
+        int step = distance <= 3 ? 1 : distance <= 6 ? 2 : 4;
+        return Math.min(MAX_STEP, step << coarseness - 1);
     }
 
     /** What the player sees in one chunk. */
@@ -208,32 +206,11 @@ public final class GhostRenderer {
             // Polymer drops holders without an attachment. The displays have their own positions, so this one isn't used.
             new ManualAttachment(holder, level, () -> Vec3.ZERO);
             for (BlockPos column : placement.columnsIn(chunk)) {
-                if (view == View.LAYER) {
-                    // Also needs the places where the build has air, to find blocks that shouldn't be there.
-                    BlockPos pos = column.above(placement.layer());
-                    BlockState state = placement.blockAt(pos.getX(), pos.getY(), pos.getZ());
-                    positions.add(pos);
-                    expected.add(state == null ? AIR : state);
-                } else {
-                    addColumn(column);
-                }
-            }
-        }
-
-        /** All blocks of a column, without those inside a wall or in the ground. */
-        private void addColumn(BlockPos column) {
-            BlockGrid grid = placement.schematic().grid();
-            BlockPos bottom = placement.toSchematic(column.getX(), column.getY(), column.getZ());
-            int height = placement.size().getY();
-            for (int y = 0; y < height; y++) {
-                if ((y & 15) == 0 && grid.isEmptySection(bottom.getX(), y, bottom.getZ())) {
-                    y += 15;
-                    continue;
-                }
-                BlockState state = grid.get(bottom.getX(), y, bottom.getZ());
-                if (state == null || grid.isHidden(bottom.getX(), y, bottom.getZ())) continue;
-                positions.add(column.above(y));
-                expected.add(state.rotate(placement.rotation()));
+                // Also needs the places where the build has air, to find blocks that shouldn't be there.
+                BlockPos pos = column.above(placement.layer());
+                BlockState state = placement.blockAt(pos.getX(), pos.getY(), pos.getZ());
+                positions.add(pos);
+                expected.add(state == null ? AIR : state);
             }
         }
 
@@ -267,13 +244,12 @@ public final class GhostRenderer {
                 }
             }
             Set<GhostBox> result = new HashSet<>();
-            if (step == 0 && results.length <= MAX_SINGLE_BLOCKS) {
+            if (step == 0 && (coarseness == 0 || results.length <= MAX_SINGLE_BLOCKS)) {
                 ghosts.forEach((pos, state) -> result.add(GhostBox.single(pos, state, false)));
                 markers.forEach((pos, state) -> result.add(GhostBox.single(pos, state, true)));
             } else {
-                int bottom = placement.origin().getY() + (view == View.LAYER ? placement.layer() : 0);
-                int top = view == View.LAYER ? bottom : bottom + placement.size().getY() - 1;
-                result.addAll(GhostBox.joinCoarse(ghosts, false, Math.max(1, step), bottom, top));
+                int height = placement.origin().getY() + placement.layer();
+                result.addAll(GhostBox.joinCoarse(ghosts, false, Math.max(1, step), height, height));
                 // Never coarser, or correct blocks would get a marker too.
                 result.addAll(GhostBox.join(markers, true));
             }
@@ -289,9 +265,7 @@ public final class GhostRenderer {
             });
             for (GhostBox box : boxes) {
                 if (displays.containsKey(box)) continue;
-                BlockDisplayElement display = box.createDisplay();
-                display.setOverridePos(new Vec3((box.from().getX() + box.to().getX() + 1) / 2.0, box.from().getY(),
-                        (box.from().getZ() + box.to().getZ() + 1) / 2.0));
+                BlockDisplayElement display = box.createDisplayInWorld();
                 displays.put(box, display);
                 holder.addElement(display);
             }

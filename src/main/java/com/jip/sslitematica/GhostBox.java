@@ -6,6 +6,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.util.Brightness;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
@@ -25,16 +26,19 @@ record GhostBox(BlockPos from, BlockPos to, BlockState state, boolean marker) {
     /** Displays normally disappear after 64 blocks. */
     private static final float VIEW_RANGE = 8;
 
-    /** Builds up to this many blocks are carried around with a ghost for every block. */
-    private static final int MAX_SINGLE_GHOSTS = 1_500;
-    /** More than this makes the game stutter. */
-    private static final int MAX_CARRIED_GHOSTS = 4_000;
     private static final int[] STEPS = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128, 256};
     private static final long MAX_CELLS = 8_000_000;
     private static final int MAX_CELLS_TO_JOIN = 400_000;
 
     static GhostBox single(BlockPos pos, BlockState state, boolean marker) {
         return new GhostBox(pos, pos, state, marker);
+    }
+
+    /** The display for this box, at its place in the world. */
+    BlockDisplayElement createDisplayInWorld() {
+        BlockDisplayElement display = createDisplay();
+        display.setOverridePos(new Vec3((from.getX() + to.getX() + 1) / 2.0, from.getY(), (from.getZ() + to.getZ() + 1) / 2.0));
+        return display;
     }
 
     /** The display for this box. Its position still has to be set to the bottom centre of the box. */
@@ -120,7 +124,7 @@ record GhostBox(BlockPos from, BlockPos to, BlockState state, boolean marker) {
             long cells = (long) cells(size.getX(), step) * cells(height, step) * cells(size.getZ(), step);
             if (cells > MAX_CELLS) continue;
             Map<BlockPos, BlockState> visible = visibleCells(schematic.grid(), size, bottom, height, step);
-            if (step == 1 && visible.size() <= MAX_SINGLE_GHOSTS) {
+            if (step == 1 && visible.size() <= GhostRenderer.MAX_DISPLAYS) {
                 return visible.entrySet().stream()
                         .map(cell -> single(cell.getKey().above(bottom), cell.getValue(), false)).toList();
             }
@@ -130,9 +134,9 @@ record GhostBox(BlockPos from, BlockPos to, BlockState state, boolean marker) {
                     new BlockPos(Math.min(size.getX(), (box.to.getX() + 1) * step) - 1,
                             bottom + Math.min(height, (box.to.getY() + 1) * step) - 1,
                             Math.min(size.getZ(), (box.to.getZ() + 1) * step) - 1), box.state, false)).toList();
-            if (result.size() <= MAX_CARRIED_GHOSTS) return result;
+            if (result.size() <= GhostRenderer.MAX_DISPLAYS) return result;
         }
-        return result.size() <= MAX_CARRIED_GHOSTS ? result : result.subList(0, MAX_CARRIED_GHOSTS);
+        return result.size() <= GhostRenderer.MAX_DISPLAYS ? result : result.subList(0, GhostRenderer.MAX_DISPLAYS);
     }
 
     /** The highest block of every cell, without cells that are surrounded by others. */

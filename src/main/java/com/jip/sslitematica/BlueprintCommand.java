@@ -10,6 +10,8 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -21,6 +23,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Util;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Rotation;
 
 import java.io.IOException;
@@ -54,6 +57,17 @@ public final class BlueprintCommand {
     /** The player's blueprint, or null if they haven't loaded one. */
     static Blueprint get(ServerPlayer player) {
         return BLUEPRINTS.get(player.getUUID());
+    }
+
+    /** Called when a player gets a chunk of the world they are in. */
+    public static void chunkSent(ServerPlayer player, ChunkPos pos) {
+        Blueprint blueprint = BLUEPRINTS.get(player.getUUID());
+        if (blueprint != null) blueprint.chunkSent(pos);
+    }
+
+    /** Called for every block that changes in any world. */
+    public static void blockChanged(ServerLevel level, BlockPos pos) {
+        BLUEPRINTS.values().forEach(blueprint -> blueprint.blockChanged(level, pos));
     }
 
     public static void register() {
