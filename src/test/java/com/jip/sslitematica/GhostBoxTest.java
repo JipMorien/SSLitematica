@@ -42,25 +42,23 @@ class GhostBoxTest {
     }
 
     @Test
-    void coarseVersionLeavesNothingOut() {
-        Map<BlockPos, BlockState> blocks = BlockGridTest.randomBlocks();
-        assertTrue(unpack(GhostBox.joinCoarse(blocks, false, 4, 0, 19)).keySet().containsAll(blocks.keySet()));
-    }
-
-    @Test
-    void coarseLayerStaysOneBlockHigh() {
-        Map<BlockPos, BlockState> layer = Map.of(new BlockPos(-3, 7, 5), Blocks.STONE.defaultBlockState());
-        assertEquals(List.of(new GhostBox(new BlockPos(-4, 7, 4), new BlockPos(-1, 7, 7), Blocks.STONE.defaultBlockState(), false)),
-                GhostBox.joinCoarse(layer, false, 4, 7, 7));
-    }
-
-    @Test
     void smallBuildIsCarriedBlockByBlock() {
         Schematic small = new Schematic("small", new Vec3i(5, 2, 5), Map.of(
                 new BlockPos(0, 1, 0), Blocks.STONE.defaultBlockState(), new BlockPos(1, 1, 0), Blocks.STONE.defaultBlockState()));
         assertEquals(2, GhostBox.forCarrying(small, View.WHOLE, 0).size());
         assertEquals(small.blocks(), unpack(GhostBox.forCarrying(small, View.LAYER, 1)));
         assertEquals(List.of(), GhostBox.forCarrying(small, View.OUTLINE, 0));
+    }
+
+    /** A big floor is covered completely, but by ghosts of at most 4 blocks long. */
+    @Test
+    void bigLayerIsNotStretchedMuch() {
+        BlockGrid grid = new BlockGrid(new Vec3i(230, 1, 230));
+        for (BlockPos pos : BlockPos.betweenClosed(0, 0, 0, 229, 0, 229)) grid.set(pos.getX(), 0, pos.getZ(), Blocks.DIRT.defaultBlockState());
+        List<GhostBox> boxes = GhostBox.forCarrying(new Schematic("floor", new Vec3i(230, 1, 230), grid), View.LAYER, 0);
+        assertTrue(boxes.size() <= 4_000, boxes.size() + " boxes");
+        assertEquals(grid.size(), unpack(boxes).size());
+        for (GhostBox box : boxes) assertTrue(box.to().getX() - box.from().getX() < 4 && box.to().getZ() - box.from().getZ() < 4);
     }
 
     /** Two kinds of blocks mixed so that hardly anything can be joined. */

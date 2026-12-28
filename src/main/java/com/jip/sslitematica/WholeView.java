@@ -3,11 +3,7 @@ package com.jip.sslitematica;
 import eu.pb4.polymer.virtualentity.api.ElementHolder;
 import eu.pb4.polymer.virtualentity.api.attachment.ManualAttachment;
 import eu.pb4.polymer.virtualentity.api.elements.BlockDisplayElement;
-import it.unimi.dsi.fastutil.shorts.ShortOpenHashSet;
-import it.unimi.dsi.fastutil.shorts.ShortSet;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.SectionPos;
-import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
@@ -15,7 +11,6 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
@@ -85,10 +80,10 @@ final class WholeView implements WorldView {
             markersChanged = true;
         }
         forgetChunks();
-        Update update = new Update();
-        handleChanges(update);
-        moveOpening(update);
-        update.send();
+        BlockUpdates updates = new BlockUpdates(level);
+        handleChanges(updates);
+        moveOpening(updates);
+        updates.send(viewer);
         sendChunks();
         if (compare && markersChanged) showMarkers();
     }
@@ -140,7 +135,7 @@ final class WholeView implements WorldView {
         if (chunks.keySet().removeIf(pos -> !isOnScreen(pos))) markersChanged = true;
     }
 
-    private void handleChanges(Update update) {
+    private void handleChanges(BlockUpdates updates) {
         for (BlockPos pos : changedBefore) {
             BlockState real = realBlock(pos);
             if (real == null) continue;
@@ -152,21 +147,21 @@ final class WholeView implements WorldView {
             boolean missing = result == BuildChecker.Result.MISSING;
             if (open.containsKey(pos) && !missing) close(pos);
             else if (!open.containsKey(pos) && missing && isWithin(pos, OPEN_RADIUS)) open(pos, expected);
-            update.set(pos, missing && !open.containsKey(pos) ? expected : real);
+            update(updates, pos, missing && !open.containsKey(pos) ? expected : real);
         }
         changedBefore = changedThisTick;
         changedThisTick = new HashSet<>();
     }
 
     /** Lets the space without pretend blocks follow the player. */
-    private void moveOpening(Update update) {
+    private void moveOpening(BlockUpdates updates) {
         BlockPos newEyes = BlockPos.containing(viewer.getEyePosition());
         if (newEyes.equals(eyes)) return;
         eyes = newEyes;
         for (BlockPos pos : List.copyOf(open.keySet())) {
             if (isWithin(pos, CLOSE_RADIUS)) continue;
             close(pos);
-            update.set(pos, placement.blockAt(pos.getX(), pos.getY(), pos.getZ()));
+            update(updates, pos, placement.blockAt(pos.getX(), pos.getY(), pos.getZ()));
         }
         int radius = (int) Math.ceil(OPEN_RADIUS);
         for (BlockPos pos : BlockPos.betweenClosed(eyes.offset(-radius, -radius, -radius), eyes.offset(radius, radius, radius))) {
@@ -176,7 +171,7 @@ final class WholeView implements WorldView {
             BlockState real = realBlock(pos);
             if (real == null || BuildChecker.check(expected, real) != BuildChecker.Result.MISSING) continue;
             open(pos.immutable(), expected);
-            update.set(pos.immutable(), real);
+            update(updates, pos.immutable(), real);
         }
     }
 
@@ -289,7 +284,7 @@ final class WholeView implements WorldView {
             int section = nextSection++;
             int bottom = Math.max(section << 4, Math.max(level.getMinY(), placement.origin().getY()));
             int top = Math.min((section << 4) + 15, Math.min(level.getMaxY(), placement.origin().getY() + placement.size().getY() - 1));
-            Update update = new Update();
+            BlockUpdates updates = new BlockUpdates(level);
             for (BlockPos column : columns) {
                 for (int y = bottom; y <= top; y++) {
                     BlockState expected = placement.blockAt(column.getX(), y, column.getZ());
@@ -297,7 +292,7 @@ final class WholeView implements WorldView {
                     BlockPos pos = column.atY(y);
                     switch (BuildChecker.check(expected, world.getBlockState(pos))) {
                         case MISSING -> {
-                            if (!open.containsKey(pos)) update.set(pos, expected);
+                            if (!open.containsKey(pos)) update(updates, pos, expected);
                         }
                         case WRONG -> {
                             wrong.add(pos);
@@ -307,29 +302,13 @@ final class WholeView implements WorldView {
                     }
                 }
             }
-            return update.send();
+            return updates.send(viewer);
         }
     }
 
-    /** Blocks for the player's game, put together per section so they take few packets. */
-    private final class Update {
-        private final Map<SectionPos, LevelChunkSection> states = new HashMap<>();
-        private final Map<SectionPos, ShortSet> positions = new HashMap<>();
-
-        private void set(BlockPos pos, BlockState state) {
-            // Parts that haven't been sent yet still get the right block later.
-            ShownChunk chunk = chunks.get(ChunkPos.containing(pos));
-            if (chunk == null || pos.getY() >> 4 >= chunk.nextSection) return;
-            SectionPos section = SectionPos.of(pos);
-            states.computeIfAbsent(section, key -> new LevelChunkSection(level.palettedContainerFactory()))
-                    .setBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, state);
-            positions.computeIfAbsent(section, key -> new ShortOpenHashSet()).add(SectionPos.sectionRelativePos(pos));
-        }
-
-        private boolean send() {
-            positions.forEach((section, blocks) ->
-                    viewer.connection.send(new ClientboundSectionBlocksUpdatePacket(section, blocks, states.get(section))));
-            return !positions.isEmpty();
-        }
+    /** Parts that haven't been sent yet still get the right block later. */
+    private void update(BlockUpdates updates, BlockPos pos, BlockState state) {
+        ShownChunk chunk = chunks.get(ChunkPos.containing(pos));
+        if (chunk != null && pos.getY() >> 4 < chunk.nextSection) updates.set(pos, state);
     }
 }

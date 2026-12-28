@@ -27,6 +27,8 @@ record GhostBox(BlockPos from, BlockPos to, BlockState state, boolean marker) {
     private static final float VIEW_RANGE = 8;
 
     private static final int[] STEPS = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128, 256};
+    /** How many blocks long one ghost may be while a big layer is carried. The first one that needs few enough ghosts is used. */
+    private static final int[] LAYER_STRETCHES = {2, 4, 8, 16, 32};
     private static final long MAX_CELLS = 8_000_000;
     private static final int MAX_CELLS_TO_JOIN = 400_000;
 
@@ -60,15 +62,20 @@ record GhostBox(BlockPos from, BlockPos to, BlockState state, boolean marker) {
 
     /** Joins equal neighbours into boxes, so a floor becomes a few ghosts instead of thousands. */
     static List<GhostBox> join(Map<BlockPos, BlockState> blocks, boolean marker) {
+        return join(blocks, marker, Integer.MAX_VALUE);
+    }
+
+    /** Boxes get at most this long, because stretching a block also stretches its picture. */
+    private static List<GhostBox> join(Map<BlockPos, BlockState> blocks, boolean marker, int maxLength) {
         Map<BlockPos, BlockState> left = new HashMap<>(blocks);
         List<GhostBox> result = new ArrayList<>();
         // From the lowest corner up, so every box only has to grow in the three positive directions.
         blocks.keySet().stream().sorted(Comparator.naturalOrder()).forEach(from -> {
             BlockState state = left.get(from);
             if (state == null) return;
-            BlockPos to = grow(left, from, from, state, Direction.EAST);
-            to = grow(left, from, to, state, Direction.SOUTH);
-            to = grow(left, from, to, state, Direction.UP);
+            BlockPos to = grow(left, from, from, state, Direction.EAST, maxLength);
+            to = grow(left, from, to, state, Direction.SOUTH, maxLength);
+            to = grow(left, from, to, state, Direction.UP, maxLength);
             BlockPos.betweenClosed(from, to).forEach(left::remove);
             result.add(new GhostBox(from, to, state, marker));
         });
@@ -76,8 +83,8 @@ record GhostBox(BlockPos from, BlockPos to, BlockState state, boolean marker) {
     }
 
     /** Makes the box longer in one direction for as long as everything there is the same block. */
-    private static BlockPos grow(Map<BlockPos, BlockState> left, BlockPos from, BlockPos to, BlockState state, Direction direction) {
-        while (true) {
+    private static BlockPos grow(Map<BlockPos, BlockState> left, BlockPos from, BlockPos to, BlockState state, Direction direction, int maxLength) {
+        for (int length = 1; length < maxLength; length++) {
             BlockPos next = to.relative(direction);
             BlockPos start = switch (direction) {
                 case EAST -> new BlockPos(next.getX(), from.getY(), from.getZ());
@@ -89,25 +96,7 @@ record GhostBox(BlockPos from, BlockPos to, BlockState state, boolean marker) {
             }
             to = next;
         }
-    }
-
-    /**
-     * A coarser version for far away: divides space into cubes of some blocks and fills each with its highest block.
-     * The bottom is at a fixed height, so a single layer stays one block high.
-     */
-    static List<GhostBox> joinCoarse(Map<BlockPos, BlockState> blocks, boolean marker, int step, int bottom, int top) {
-        if (step == 1) return join(blocks, marker);
-        Map<BlockPos, BlockPos> highest = new HashMap<>();
-        for (BlockPos pos : blocks.keySet()) {
-            BlockPos cell = new BlockPos(Math.floorDiv(pos.getX(), step), (pos.getY() - bottom) / step, Math.floorDiv(pos.getZ(), step));
-            highest.merge(cell, pos, (a, b) -> a.getY() > b.getY() || a.getY() == b.getY() && a.compareTo(b) > 0 ? a : b);
-        }
-        Map<BlockPos, BlockState> cells = new HashMap<>();
-        highest.forEach((cell, pos) -> cells.put(cell, blocks.get(pos)));
-        return join(cells, marker).stream().map(box -> new GhostBox(
-                new BlockPos(box.from.getX() * step, bottom + box.from.getY() * step, box.from.getZ() * step),
-                new BlockPos(box.to.getX() * step + step - 1, Math.min(top, bottom + box.to.getY() * step + step - 1),
-                        box.to.getZ() * step + step - 1), box.state, marker)).toList();
+        return to;
     }
 
     /**
@@ -119,24 +108,40 @@ record GhostBox(BlockPos from, BlockPos to, BlockState state, boolean marker) {
         Vec3i size = schematic.size();
         int bottom = view == View.LAYER ? layer : 0;
         int height = view == View.LAYER ? 1 : size.getY();
+        if (view == View.LAYER && schematic.grid().placedByHand(layer) > GhostRenderer.MAX_DISPLAYS) {
+            for (int stretch : LAYER_STRETCHES) {
+                for (int step = 1; step <= stretch; step *= 2) {
+                    List<GhostBox> boxes = carriedBoxes(schematic, bottom, height, step, stretch / step);
+                    if (boxes != null && boxes.size() <= GhostRenderer.MAX_DISPLAYS) return boxes;
+                }
+            }
+        }
         List<GhostBox> result = List.of();
         for (int step : STEPS) {
-            long cells = (long) cells(size.getX(), step) * cells(height, step) * cells(size.getZ(), step);
-            if (cells > MAX_CELLS) continue;
-            Map<BlockPos, BlockState> visible = visibleCells(schematic.grid(), size, bottom, height, step);
-            if (step == 1 && visible.size() <= GhostRenderer.MAX_DISPLAYS) {
-                return visible.entrySet().stream()
-                        .map(cell -> single(cell.getKey().above(bottom), cell.getValue(), false)).toList();
-            }
-            if (visible.size() > MAX_CELLS_TO_JOIN) continue;
-            result = join(visible, false).stream().map(box -> new GhostBox(
-                    box.from.multiply(step).above(bottom),
-                    new BlockPos(Math.min(size.getX(), (box.to.getX() + 1) * step) - 1,
-                            bottom + Math.min(height, (box.to.getY() + 1) * step) - 1,
-                            Math.min(size.getZ(), (box.to.getZ() + 1) * step) - 1), box.state, false)).toList();
+            List<GhostBox> boxes = carriedBoxes(schematic, bottom, height, step, Integer.MAX_VALUE);
+            if (boxes == null) continue;
+            result = boxes;
             if (result.size() <= GhostRenderer.MAX_DISPLAYS) return result;
         }
         return result.size() <= GhostRenderer.MAX_DISPLAYS ? result : result.subList(0, GhostRenderer.MAX_DISPLAYS);
+    }
+
+    /** Null if there are too many blocks for steps this small. */
+    private static List<GhostBox> carriedBoxes(Schematic schematic, int bottom, int height, int step, int maxLength) {
+        Vec3i size = schematic.size();
+        long cells = (long) cells(size.getX(), step) * cells(height, step) * cells(size.getZ(), step);
+        if (cells > MAX_CELLS) return null;
+        Map<BlockPos, BlockState> visible = visibleCells(schematic.grid(), size, bottom, height, step);
+        if (step == 1 && visible.size() <= GhostRenderer.MAX_DISPLAYS) {
+            return visible.entrySet().stream()
+                    .map(cell -> single(cell.getKey().above(bottom), cell.getValue(), false)).toList();
+        }
+        if (visible.size() > MAX_CELLS_TO_JOIN) return null;
+        return join(visible, false, maxLength).stream().map(box -> new GhostBox(
+                box.from.multiply(step).above(bottom),
+                new BlockPos(Math.min(size.getX(), (box.to.getX() + 1) * step) - 1,
+                        bottom + Math.min(height, (box.to.getY() + 1) * step) - 1,
+                        Math.min(size.getZ(), (box.to.getZ() + 1) * step) - 1), box.state, false)).toList();
     }
 
     /** The highest block of every cell, without cells that are surrounded by others. */

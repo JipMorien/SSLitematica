@@ -28,21 +28,17 @@ import java.util.Set;
  * an orange one around a block that shouldn't be there, and nothing where the block is correct.
  * These are block displays that only exist as packets, so nothing ends up in the world save.
  *
- * <p>The game can only draw a few thousand displays smoothly. If that is enough, every block has its own ghost.
- * In bigger builds only blocks near the player do. Further away equal neighbours are joined,
- * in steps that get coarser with the distance.
+ * <p>The game can only draw a few thousand displays smoothly. In a bigger layer only blocks near the player have ghosts,
+ * and {@link FarLayer} shows the rest.
  */
 final class GhostRenderer implements WorldView {
     private static final BlockState WRONG_MARKER = Blocks.STAINED_GLASS.red().defaultBlockState();
     private static final BlockState EXTRA_MARKER = Blocks.STAINED_GLASS.orange().defaultBlockState();
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     /** Up to this many chunks away, everything is checked twice a second. */
-    private static final int NEAR = 1;
-    /** In a big build, chunks near the player with more blocks than this are joined too. A full layer still fits. */
-    private static final int MAX_SINGLE_BLOCKS = 256;
+    static final int NEAR = 1;
     /** What the game can draw smoothly. */
     static final int MAX_DISPLAYS = 4_000;
-    private static final int MAX_STEP = 16;
     /** Time per tick for chunks that aren't shown yet, and for checking far chunks again. A tick has 50 ms. */
     private static final long LOAD_NANOS = 4_000_000;
     private static final long CHECK_NANOS = 500_000;
@@ -54,14 +50,14 @@ final class GhostRenderer implements WorldView {
     private List<ChunkPos> waiting = List.of();
     private ServerPlayer viewer;
     private ChunkPos center;
-    /** 0 shows every block, 1 joins blocks that are far away, and each one after that doubles the steps. */
-    private int coarseness;
+    /** Null if the layer is small enough to give every block a ghost. */
+    private final FarLayer farLayer;
 
     /** Make a new one after moving, rotating or changing the layer. */
     GhostRenderer(Placement placement, ServerLevel level) {
         this.placement = placement;
         this.level = level;
-        coarseness = placement.schematic().grid().placedByHand(placement.layer()) <= MAX_DISPLAYS ? 0 : 1;
+        farLayer = placement.schematic().grid().placedByHand(placement.layer()) > MAX_DISPLAYS ? new FarLayer(placement, level) : null;
     }
 
     @Override
@@ -80,15 +76,27 @@ final class GhostRenderer implements WorldView {
         }
         showWaiting();
         checkFar();
+        if (farLayer != null) farLayer.tick(player, checkNear);
     }
 
     @Override
     public void hide() {
+        if (farLayer != null) farLayer.hide();
         shown.values().forEach(chunk -> chunk.holder.destroy());
         shown.clear();
         waiting = List.of();
         viewer = null;
         center = null;
+    }
+
+    @Override
+    public void blockChanged(BlockPos pos) {
+        if (farLayer != null) farLayer.blockChanged(pos);
+    }
+
+    @Override
+    public void chunkSent(ChunkPos pos) {
+        if (farLayer != null) farLayer.chunkSent(pos);
     }
 
     private void moveTo(ChunkPos newCenter) {
@@ -110,14 +118,10 @@ final class GhostRenderer implements WorldView {
             entry.getValue().holder.destroy();
             return true;
         });
-        // Closer or further away now, so some need more or less detail.
-        updateSteps();
+        // Closer or further away now, so some have to start or stop showing ghosts.
+        shown.forEach((pos, chunk) -> chunk.hasGhosts = hasGhosts(pos));
         wanted.removeIf(shown::containsKey);
         waiting = wanted;
-    }
-
-    private void updateSteps() {
-        shown.forEach((pos, chunk) -> chunk.step = step(pos));
     }
 
     private void showWaiting() {
@@ -132,13 +136,6 @@ final class GhostRenderer implements WorldView {
             check(pos, chunk);
             displays += chunk.displays.size();
         }
-        if (displays > MAX_DISPLAYS && 1 << coarseness <= MAX_STEP) {
-            coarseness++;
-            updateSteps();
-            // Also the near ones, because crowded chunks are joined now.
-            shown.values().forEach(chunk -> chunk.results = null);
-            return;
-        }
 
         for (ChunkPos pos : waiting) {
             // Never loads chunks: one that isn't there yet is picked up later.
@@ -147,7 +144,7 @@ final class GhostRenderer implements WorldView {
                 continue;
             }
             ShownChunk chunk = new ShownChunk(pos);
-            chunk.step = step(pos);
+            chunk.hasGhosts = hasGhosts(pos);
             shown.put(pos, chunk);
             check(pos, chunk);
             chunk.holder.startWatching(viewer);
@@ -182,12 +179,8 @@ final class GhostRenderer implements WorldView {
         return Math.max(Math.abs(pos.x() - center.x()), Math.abs(pos.z() - center.z()));
     }
 
-    /** How many blocks are joined into one at this distance. 0 means every block has its own ghost. */
-    private int step(ChunkPos pos) {
-        int distance = distance(pos);
-        if (coarseness == 0 || distance <= NEAR) return 0;
-        int step = distance <= 3 ? 1 : distance <= 6 ? 2 : 4;
-        return Math.min(MAX_STEP, step << coarseness - 1);
+    private boolean hasGhosts(ChunkPos pos) {
+        return farLayer == null || distance(pos) <= NEAR;
     }
 
     /** What the player sees in one chunk. */
@@ -199,8 +192,8 @@ final class GhostRenderer implements WorldView {
         private final List<BlockState> expected = new ArrayList<>();
         /** What the last check found. */
         private BuildChecker.Result[] results;
-        private int step;
-        private int shownStep;
+        private boolean hasGhosts;
+        private boolean showsGhosts;
 
         private ShownChunk(ChunkPos chunk) {
             // Polymer drops holders without an attachment. The displays have their own positions, so this one isn't used.
@@ -215,7 +208,7 @@ final class GhostRenderer implements WorldView {
         }
 
         private boolean isUpToDate() {
-            return results != null && step == shownStep;
+            return results != null && hasGhosts == showsGhosts;
         }
 
         private void check(LevelChunk chunk) {
@@ -223,9 +216,9 @@ final class GhostRenderer implements WorldView {
             for (int i = 0; i < found.length; i++) {
                 found[i] = BuildChecker.check(expected.get(i), chunk.getBlockState(positions.get(i)));
             }
-            if (step == shownStep && Arrays.equals(found, results)) return;
+            if (hasGhosts == showsGhosts && Arrays.equals(found, results)) return;
             results = found;
-            shownStep = step;
+            showsGhosts = hasGhosts;
             show(boxes());
         }
 
@@ -236,7 +229,7 @@ final class GhostRenderer implements WorldView {
                 switch (results[i]) {
                     // The game doesn't draw water and lava this way, so a ghost would only cost time.
                     case MISSING -> {
-                        if (expected.get(i).getRenderShape() != RenderShape.INVISIBLE) ghosts.put(positions.get(i), expected.get(i));
+                        if (hasGhosts && expected.get(i).getRenderShape() != RenderShape.INVISIBLE) ghosts.put(positions.get(i), expected.get(i));
                     }
                     case WRONG -> markers.put(positions.get(i), WRONG_MARKER);
                     case EXTRA -> markers.put(positions.get(i), EXTRA_MARKER);
@@ -244,15 +237,8 @@ final class GhostRenderer implements WorldView {
                 }
             }
             Set<GhostBox> result = new HashSet<>();
-            if (step == 0 && (coarseness == 0 || results.length <= MAX_SINGLE_BLOCKS)) {
-                ghosts.forEach((pos, state) -> result.add(GhostBox.single(pos, state, false)));
-                markers.forEach((pos, state) -> result.add(GhostBox.single(pos, state, true)));
-            } else {
-                int height = placement.origin().getY() + placement.layer();
-                result.addAll(GhostBox.joinCoarse(ghosts, false, Math.max(1, step), height, height));
-                // Never coarser, or correct blocks would get a marker too.
-                result.addAll(GhostBox.join(markers, true));
-            }
+            ghosts.forEach((pos, state) -> result.add(GhostBox.single(pos, state, false)));
+            result.addAll(GhostBox.join(markers, true));
             return result;
         }
 
